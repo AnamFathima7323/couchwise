@@ -44,7 +44,7 @@ The settings page has these steps with links, in order.
 
    Paste both, choose your Netflix country and press **Save and test**. Couchwise then loads the list of titles on Netflix in your country, which takes about a minute.
 
-2. **Profiles (optional, for personal picks).** On Netflix, open **Account, Profiles**, choose a profile, then **Viewing activity**, and click **Download all** at the bottom. Back in Couchwise settings, give the profile a name, choose the downloaded `NetflixViewingHistory.csv` and press **Import**. Repeat for each profile you want picks for.
+2. **Profiles (optional, for personal picks).** On Netflix, open **Account, Profiles**, choose a profile, then **Watch history** (called "Viewing activity" on some versions of Netflix), and click **Download All** at the bottom. Back in Couchwise settings, give the profile a name, choose the downloaded `NetflixViewingHistory.csv` and press **Import**. Repeat for each profile you want picks for.
 
 3. **Browse.** Click the Couchwise button in the toolbar.
 
