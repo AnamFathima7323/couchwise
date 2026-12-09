@@ -47,7 +47,8 @@
         <label class="check"><input id="hideWatched" type="checkbox" /> Hide watched</label>
         <div id="slider" class="slider" hidden>
           <div class="slider-ends"><span>My taste</span><span>Ratings</span></div>
-          <input id="ratingsWeight" type="range" min="0" max="100" step="5" aria-label="Balance between my taste and public ratings" />
+          <input id="ratingsWeight" type="range" min="0" max="100" step="5" aria-label="Balance between my taste and public ratings" aria-describedby="slider-hint" />
+          <p id="slider-hint" class="muted small">Left: what fits your taste, whatever critics say. Right: what is highly rated.</p>
         </div>
         <p class="muted small">Ratings fill in as titles scroll into view. Until then a title shows TMDB's viewer rating.</p>
       </aside>

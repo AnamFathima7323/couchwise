@@ -148,8 +148,10 @@
     for (const p of list) {
       const rated = p.stats.rated ? `, ${p.stats.rated} thumbs ratings` : "";
       const stats = `${p.stats.matched} of ${p.stats.titles} titles matched${rated}, ${p.recs.length} picks. Built ${new Date(p.builtAt).toLocaleDateString()} for ${p.region}.`;
-      const topGenres = Object.keys(p.taste.genres || {}).slice(0, 5).join(", ");
-      const topLangs = Object.keys(p.taste.languages || {}).slice(0, 3).join(", ");
+      // Chrome's storage returns object keys in A-Z order, so sort by weight here
+      const top = (m, n) => Object.entries(m || {}).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k]) => k).join(", ");
+      const topGenres = top(p.taste.genres, 5);
+      const topLangs = top(p.taste.languages, 3);
       box.append(
         el(
           "div",

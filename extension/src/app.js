@@ -53,6 +53,7 @@
       tmdbVote: i.c >= 20 ? i.v : null, // a handful of votes is noise
       popularity: i.p || 0,
       poster: i.i || "",
+      moods: Array.isArray(i.m) ? i.m.map((x) => C.MOOD_NAMES[x]).filter(Boolean) : undefined,
       normTitle: C.norm(i.t),
       onNetflix: true
     }));
@@ -61,6 +62,7 @@
     return {
       pool,
       byKey: new Map(pool.map((i) => [i.key, i])),
+      v: raw && raw.v,
       region: raw && raw.region,
       at: raw && raw.at,
       genres: [...new Set(pool.flatMap((x) => x.genres))].sort(),
@@ -111,7 +113,7 @@
     }
     const region = settings.region || A.guessRegion();
     // an empty catalogue still counts as fresh, so a country with nothing listed is not downloaded on every visit
-    const fresh = catalogue.region === region && Date.now() - catalogue.at < 3 * C.DAY_MS;
+    const fresh = B.isFresh(catalogue, region);
     if (fresh) return;
     notice("Loading what is on Netflix in your country...", "progress");
     try {
@@ -194,12 +196,15 @@
       if (view.kind && it.kind !== view.kind) continue;
       if (view.genre && !it.genres.includes(view.genre)) continue;
       if (view.lang && !it.languages.includes(view.lang)) continue;
-      if (view.mood && !C.moodMatches(view.mood, { genres: it.genres })) continue;
+      if (view.mood && !C.moodMatches(view.mood, it)) continue;
       const r = bestRating(it);
       if (view.minRating && (r == null || r < view.minRating)) continue;
       if (view.hideWatched && !searchItems && watchedBy(prof, it)) continue;
-      const m = prof ? C.personalMatch(prof, it, it.key) : { pct: 0, rec: false, why: "" };
-      out.push({ it, r, m, s: C.rankScore(m.pct / 100, r, m.rec, view.ratingsWeight) });
+      // a title the profile has watched gets no match score: the % is a guess for unseen titles
+      const seen = watchedBy(prof, it);
+      const m = !prof ? { pct: 0, rec: false, why: "" } : seen ? { pct: 0, rec: false, why: "", watched: seen } : C.personalMatch(prof, it, it.key);
+      // watched titles (shown when "Hide watched" is off) sort below everything unseen
+      out.push({ it, r, m, s: m.watched ? -1 : C.rankScore(m.pct / 100, r, m.rec, view.ratingsWeight) });
     }
     if (searchItems) return out; // keep TMDB's relevance order for searches
     const rt = (x) => {
@@ -222,7 +227,8 @@
     if (s && s.imdb != null) pills.push(el("span", { class: "pill " + ratingClass(s.imdb), text: "IMDb " + s.imdb.toFixed(1) }));
     else if (it.tmdbVote != null) pills.push(el("span", { class: "pill " + ratingClass(it.tmdbVote), title: "TMDB viewer rating", text: "TMDB " + it.tmdbVote.toFixed(1) }));
     if (s && s.rt != null) pills.push(el("span", { class: "pill " + rtClass(s.rt), text: "RT " + s.rt + "%" }));
-    if (prof && it.onNetflix) pills.push(el("span", { class: "pill match", text: m.pct + "% match" }));
+    if (prof && m.watched) pills.push(el("span", { class: "pill seen", text: m.watched === -1 ? "Not for you" : "Watched" + (it.kind === "series" && m.watched > 1 ? " \u00b7 " + m.watched + " eps" : "") }));
+    else if (prof && it.onNetflix) pills.push(el("span", { class: "pill match", text: m.pct + "% match" }));
     if (!it.onNetflix) pills.push(el("span", { class: "pill na", text: "Not on Netflix here" }));
     return pills;
   }
@@ -411,6 +417,7 @@
     );
     const scoresBox = el("div", { class: "scores" }, el("div", { class: "muted", text: "Looking up scores..." }));
     const personal = el("div", { class: "facts" });
+    if (it.moods && it.moods.length) personal.append(el("div", {}, el("b", { text: "Mood: " }), it.moods.join(", ")));
     const about = el("div", { class: "about" });
     const episodesBox = el("div", { class: "episodes" });
     box.append(close, head, scoresBox, personal, about, episodesBox);

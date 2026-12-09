@@ -180,10 +180,22 @@ test("fillEpisodeGaps shifts TMDB to the IMDb scale", () => {
 });
 
 test("moods, helpers", () => {
+  // catalogue titles carry their moods, which decide
+  assert.ok(C.moodMatches("Emotional", { genres: ["Drama"], moods: ["Emotional", "Romantic"] }));
+  assert.ok(!C.moodMatches("Mind-bending", { genres: ["Fantasy", "Animation"], moods: ["Light and funny"] }));
+  assert.ok(!C.moodMatches("Emotional", { genres: ["Drama"], moods: [] }));
+  // without moods (search results), genres decide, and some genres rule a mood out
   assert.ok(C.moodMatches("Light and funny", { genres: ["Comedy"] }));
-  assert.ok(C.moodMatches("Light and funny", { genres: ["Drama"], nfMoods: ["Witty"] }));
-  assert.ok(!C.moodMatches("Light and funny", { genres: ["Horror"] }));
+  assert.ok(!C.moodMatches("Light and funny", { genres: ["Comedy", "Horror"] }));
+  assert.ok(!C.moodMatches("Mind-bending", { genres: ["Fantasy", "Animation", "Family"] }));
   assert.ok(C.moodMatches("Unknown mood", {}));
+  assert.deepEqual(C.moodsFromKeywords([156924, 9672, 1]), ["Emotional", "Real stories"]);
+  const qs = C.moodQueries();
+  assert.ok(qs.every((q) => (q.type === "tv" || q.type === "movie") && C.MOOD_NAMES[q.mood] && (q.params.with_keywords || q.params.with_genres)));
+  // affinity: a profile that loves emotional titles prefers them
+  const taste = { genres: { Drama: 1 }, languages: { Korean: 1 }, kinds: { series: 1 }, moods: { Emotional: 1 } };
+  const base = { genres: ["Drama"], languages: ["Korean"], kind: "series" };
+  assert.ok(C.affinity(taste, { ...base, moods: ["Emotional"] }) > C.affinity(taste, { ...base, moods: ["Tense and gripping"] }));
   assert.ok(C.isImdbId("tt0111161"));
   assert.ok(!C.isImdbId("tt1"));
   assert.ok(!C.isImdbId("javascript:alert(1)"));
@@ -213,4 +225,39 @@ test("ratingLinks picks sites by original language", () => {
   assert.equal(C.languageCode("Korean"), "ko");
   assert.equal(C.languageCode("ta"), "ta");
   assert.equal(C.languageCode("Klingon"), "");
+});
+
+test("downloaded history: episodes group into shows, films stay whole", () => {
+  const rows = [
+    { title: "Friends: Season 1: The One Where Monica Gets a Roommate", date: "2026-01-01" },
+    { title: "Friends: Season 1: The One with the Sonogram at the End", date: "2026-01-01" },
+    { title: "A Drama: Limited Series: Episode 1", date: "2026-02-01" },
+    { title: "A Drama: Limited Series: Episode 2", date: "2026-02-02" },
+    { title: "Guardian: The Lonely and Great God: Limited Series: Episode 1", date: "2026-03-01" },
+    { title: "No Seasons Show: Rebellion", date: "2026-04-01" },
+    { title: "No Seasons Show: Betrayal", date: "2026-04-01" },
+    { title: "No Seasons Show: Love", date: "2026-04-02" },
+    { title: "Franchise: First Film", date: "2020-01-01" },
+    { title: "Franchise: Second Film", date: "2024-01-01" },
+    { title: "Big Film: Part 1", date: "2025-01-01" },
+    { title: "Docuseries: Part 2: The End", date: "2025-02-01" },
+    { title: " : Episode 1", date: "2025-03-01" },
+    { title: "Upside: Upside 4: Chapter One: The Club", date: "2025-04-01" },
+    { title: "Upside: Upside 4: Chapter Two: The Crawl", date: "2025-04-01" },
+    { title: "Upside: Upside 5: Chapter One: The Return", date: "2025-12-01" },
+    { title: "Sampled Show: Episode 1", date: "2025-05-01" }
+  ];
+  const got = Object.fromEntries(C.aggregateHistory(rows).map((i) => [i.title, i.kind + " " + i.n]));
+  assert.deepEqual(got, {
+    Friends: "series 2",
+    "A Drama": "series 2",
+    "Guardian: The Lonely and Great God": "series 1",
+    "No Seasons Show": "series 3",
+    "Franchise: First Film": "movie 1",
+    "Franchise: Second Film": "movie 1",
+    "Big Film: Part 1": "movie 1",
+    Docuseries: "series 1",
+    Upside: "series 3",
+    "Sampled Show": "series 1"
+  });
 });

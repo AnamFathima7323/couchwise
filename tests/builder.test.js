@@ -25,6 +25,17 @@ function tmdbRoutes(u) {
   if (d) {
     assert.equal(u.searchParams.get("with_watch_providers"), "8");
     assert.equal(u.searchParams.get("watch_region"), "GB");
+    // popularity order shifts between pages; the catalogue must page in a stable order
+    assert.equal(u.searchParams.get("sort_by"), d[1] === "tv" ? "first_air_date.desc" : "primary_release_date.desc");
+    const kw = u.searchParams.get("with_keywords") || "";
+    const g = u.searchParams.get("with_genres") || "";
+    if (kw || g) {
+      // mood searches: "tearjerker" (156924) finds Pick One; Comedy (35) films find the one film
+      const hits = [];
+      if (d[1] === "tv" && kw.split("|").includes("156924")) hits.push({ id: 2 });
+      if (d[1] === "movie" && g === "35") hits.push({ id: 10 });
+      return { page: 1, total_pages: 1, results: hits };
+    }
     const pages = DISCOVER[d[1]];
     const page = +u.searchParams.get("page");
     return { page, total_pages: pages.length, results: pages[page - 1] || [] };
@@ -34,6 +45,7 @@ function tmdbRoutes(u) {
     if (q === "Old Film") return { results: [{ media_type: "person", id: 9 }, { media_type: "movie", id: 77, title: "Old Film", original_language: "fr", genre_ids: [18] }] };
     return { results: [] };
   }
+  if (p === "/movie/77/keywords") return { keywords: [{ id: 9672, name: "based on true story" }] };
   const r = p.match(/^\/(tv|movie)\/(\d+)\/recommendations$/);
   if (r) {
     const lists = { "tv:1": [{ media_type: "tv", id: 2 }, { media_type: "tv", id: 3 }, { media_type: "tv", id: 500 }], "movie:77": [{ media_type: "tv", id: 3 }, { media_type: "movie", id: 10 }] };
@@ -66,7 +78,7 @@ test("catalogue reads every page and caches for three days", async () => {
   assert.equal(cat.region, "GB");
   assert.deepEqual(plain(cat.items.map((i) => i.k).sort()), ["movie:10", "tv:1", "tv:2", "tv:3"]);
   const two = cat.items.find((i) => i.k === "tv:2");
-  assert.deepEqual(plain(two), { k: "tv:2", t: "Pick One", o: "", y: "2024", l: "ko", g: ["Drama", "Romance"], v: 7.9, c: 300, p: 50, i: "" });
+  assert.deepEqual(plain(two), { k: "tv:2", t: "Pick One", o: "", y: "2024", l: "ko", g: ["Drama", "Romance"], v: 7.9, c: 300, p: 50, i: "", m: [3] });
   assert.ok(progress.some((t) => /page 2 of 2/.test(t)));
   const calls = fetch.calls.length;
   await B.getCatalogue(settings);
@@ -91,6 +103,8 @@ test("buildProfile matches titles, builds taste and picks, and saves", async () 
   assert.equal(p.watched["tv:1"], 12);
   assert.equal(p.watchedTitles["never watched but rated"], -1);
   assert.ok(p.taste.genres.Drama > 0);
+  // the rated film is not on Netflix, so its mood comes from its own TMDB keywords
+  assert.ok(p.taste.moods["Real stories"] > 0);
   assert.ok(storage.data.profiles.someone);
   assert.equal(storage.data["history:someone"].rows.length, 14);
 });

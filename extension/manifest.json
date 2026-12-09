@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Couchwise: Ratings and Picks",
   "short_name": "Couchwise",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "What is on Netflix in your country, with IMDb and Rotten Tomatoes scores, episode ratings, filters and picks for each of your profiles.",
   "minimum_chrome_version": "116",
   "icons": {

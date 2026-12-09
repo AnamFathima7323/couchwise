@@ -8,7 +8,11 @@ const SRC = path.join(__dirname, "..", "extension", "src");
 
 function fakeStorage(initial) {
   const data = { ...(initial || {}) };
-  const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+  // Chrome's storage gives objects back with their keys in A-Z order; doing the same here
+  // catches code that relies on the order it saved them in.
+  const sortKeys = (v) =>
+    Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v;
+  const clone = (v) => (v === undefined ? undefined : sortKeys(JSON.parse(JSON.stringify(v))));
   return {
     data,
     async get(keys) {

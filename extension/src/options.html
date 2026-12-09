@@ -29,8 +29,10 @@
         <form id="keys-form">
           <label for="tmdb">TMDB key <span class="muted">(what is on Netflix, posters, search, personal picks)</span></label>
           <ol class="how">
-            <li>Create a free account at <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener noreferrer">themoviedb.org/signup</a> and confirm your email.</li>
-            <li>Open <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">Settings, API</a>, request a key, and choose <b>Personal</b> use.</li>
+            <li>Create a free account at <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener noreferrer">themoviedb.org/signup</a> and click the link in the confirmation email.</li>
+            <li>Open <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">Settings, API</a> and click <b>+ Create</b>.</li>
+            <li>Choose <b>Yes, this is for my own personal use only</b> and accept the terms.</li>
+            <li>Fill in the short form. For example, name: Couchwise; URL: https://github.com/AnamFathima7323/couchwise; summary: Personal Chrome extension to pick what to watch.</li>
             <li>Copy the <b>API Key</b> (or the longer <b>API Read Access Token</b>; either works) and paste it here.</li>
           </ol>
           <div class="row">
@@ -40,9 +42,10 @@
 
           <label for="omdb">OMDb key <span class="muted">(IMDb, Rotten Tomatoes and Metacritic scores)</span></label>
           <ol class="how">
-            <li>Go to <a href="https://www.omdbapi.com/apikey.aspx" target="_blank" rel="noopener noreferrer">omdbapi.com/apikey.aspx</a>, choose <b>FREE</b> and enter your email.</li>
-            <li>Click the activation link in the email OMDb sends you. The key does not work until then.</li>
-            <li>Paste the key from that email here.</li>
+            <li>Go to <a href="https://www.omdbapi.com/apikey.aspx" target="_blank" rel="noopener noreferrer">omdbapi.com/apikey.aspx</a> and choose <b>FREE! (1,000 daily limit)</b>.</li>
+            <li>Enter your email, name and a short note (for example: Personal Chrome extension), then submit.</li>
+            <li>Click the <b>activation link</b> in the email OMDb sends you. The key does not work until then. The email can be slow for Hotmail, Outlook and Yahoo addresses; check spam.</li>
+            <li>Paste the 8-character key from that email here.</li>
           </ol>
           <div class="row">
             <input id="omdb" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your OMDb key" />
@@ -76,6 +79,7 @@
           <button type="submit">Import</button>
         </form>
         <p id="csv-name-hint" class="hint"></p>
+        <p class="hint">Importing takes one to three minutes, longer for a big history. It is not stuck: the progress line at the top of this page shows where it is. Keep this tab open until it says "Done".</p>
         <div id="profiles"></div>
         <p class="hint">Import the file again now and then to pick up what you have watched since. Importing under the same name replaces that profile.</p>
       </section>

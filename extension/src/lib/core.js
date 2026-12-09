@@ -174,10 +174,64 @@
    * Groups raw rows [{title, date}] (date as YYYY-MM-DD) into one entry per show or film:
    * {title, n, kind: "series" | "movie", first, last}.
    */
+  // In Netflix's downloaded file an episode is "Show: Season 2: Episode name" or, for
+  // shows without seasons, just "Show: Episode name".
+  const SEASON_SEGMENT = /^(?:Season|Series|Limited Series|Miniseries|Mini-Series|Collection)\b/i;
+  const PART_SEGMENT = /^(?:Part|Volume|Vol\.|Book|Chapter)\s+\S+$/i;
+
+  /**
+   * Shows that appear as "Name: something" with several different episode names. Three or
+   * more names, or two watched within two days, mark a series; two titles far apart are
+   * more likely two films of a franchise ("Name: Film One", "Name: Film Two").
+   */
+  function seriesPrefixes(rows) {
+    const seen = new Map();
+    for (const r of rows) {
+      const t = String(r.title || "").replace(/\s+/g, " ").trim();
+      const at = t.indexOf(": ");
+      if (at <= 0) continue;
+      const k = norm(t.slice(0, at));
+      if (!k) continue;
+      if (!seen.has(k)) seen.set(k, { titles: new Set(), dates: [] });
+      const s = seen.get(k);
+      s.titles.add(norm(t));
+      if (r.date) s.dates.push(r.date);
+    }
+    const out = new Set();
+    for (const [k, s] of seen) {
+      if (s.titles.size >= 3) out.add(k);
+      else if (s.titles.size === 2) {
+        const d = s.dates.map((x) => Date.parse(x)).filter(Number.isFinite).sort((a, b) => a - b);
+        if (d.length >= 2 && d[d.length - 1] - d[0] <= 2 * DAY_MS) out.add(k);
+      }
+    }
+    return out;
+  }
+
+  /** Show name for one history row, using the file-wide series prefixes. */
+  function showOf(title, prefixes) {
+    // the format from Netflix's web page puts episode names in quotes
+    if (EPISODE_SUFFIX.test(String(title || "").trim())) return parseHistoryTitle(title);
+    const t = String(title || "").replace(/\s+/g, " ").trim();
+    if (/^:/.test(t)) return { show: "", isEpisode: false }; // Netflix sometimes leaves the show name out
+    const parts = t.split(": ");
+    const upTo = (i) => ({ show: parts.slice(0, i).join(": "), isEpisode: true });
+    // "Season 2" always marks an episode, and keeps a show name that has its own colon
+    for (let i = 1; i < parts.length; i++) if (SEASON_SEGMENT.test(parts[i])) return upTo(i);
+    // many different "Name: ..." lines are episodes of Name ("Stranger Things: Stranger Things 4: ...")
+    if (parts.length > 1 && prefixes.has(norm(parts[0]))) return upTo(1);
+    // "Part 2" only when an episode name follows, since "Film: Part 1" is usually a film
+    for (let i = 1; i < parts.length - 1; i++) if (PART_SEGMENT.test(parts[i])) return upTo(i);
+    // a single watched episode: "Show: Episode 1"
+    if (parts.length > 1 && /^Episode\s+\d+$/i.test(parts[parts.length - 1])) return upTo(parts.length - 1);
+    return { show: t, isEpisode: false };
+  }
+
   function aggregateHistory(rows) {
     const byKey = new Map();
+    const prefixes = seriesPrefixes(rows || []);
     for (const r of rows || []) {
-      const { show, isEpisode } = parseHistoryTitle(r.title);
+      const { show, isEpisode } = showOf(r.title, prefixes);
       if (!show) continue;
       const k = norm(show);
       if (!k) continue;
@@ -277,15 +331,17 @@
     const genres = {};
     const languages = {};
     const kinds = {};
+    const moods = {};
     for (const it of items) {
       const w = it.weight || 0;
+      for (const m of it.moods || []) moods[m] = (moods[m] || 0) + w;
       for (const g of it.genres || []) genres[g] = (genres[g] || 0) + w;
       (it.languages || []).slice(0, 2).forEach((l, i) => {
         languages[l] = (languages[l] || 0) + (i === 0 ? w : w * 0.2);
       });
       if (w > 0 && it.kind) kinds[it.kind] = (kinds[it.kind] || 0) + (it.kind === "series" ? Math.max(1, it.n || 1) * 0.75 : 2);
     }
-    return { genres: scaleMap(genres), languages: scaleMap(languages), kinds: scaleMap(kinds) };
+    return { genres: scaleMap(genres), languages: scaleMap(languages), kinds: scaleMap(kinds), moods: scaleMap(moods) };
   }
 
   /** 0..1: how close a title's genres and language are to a taste profile. */
@@ -296,6 +352,13 @@
     const langs = d.languages || [];
     const ls = langs.length ? Math.max(...langs.map((l) => (taste.languages && taste.languages[l]) || 0)) : 0;
     const ks = d.kind && taste.kinds ? taste.kinds[d.kind] || 0 : 0.5;
+    // the moods of what you watch (emotional, mind-bending...) say more than broad genres,
+    // so they take a share of the score when both the title and the profile have them
+    const tm = taste.moods && Object.keys(taste.moods).length ? taste.moods : null;
+    if (tm && Array.isArray(d.moods)) {
+      const ms = d.moods.length ? Math.max(...d.moods.map((m) => tm[m] || 0)) : 0;
+      return Math.max(0, Math.min(1, 0.4 * gs + 0.25 * ls + 0.1 * ks + 0.25 * ms));
+    }
     return Math.max(0, Math.min(1, 0.6 * gs + 0.3 * ls + 0.1 * ks));
   }
 
@@ -391,22 +454,114 @@
   // ---------- moods ----------
 
   // A mood matches a title by Netflix's own mood tags ("This show is: Witty") or by genre.
-  const MOODS = {
-    "Light and funny": { genres: ["Comedy", "Animation", "Family"], tags: ["witty", "goofy", "feel good", "quirky", "irreverent", "lighthearted", "silly", "zany"] },
-    "Romantic": { genres: ["Romance"], tags: ["romantic", "heartfelt", "sentimental", "swoonworthy"] },
-    "Tense and gripping": { genres: ["Thriller", "Crime", "Mystery", "Horror", "Action"], tags: ["suspenseful", "exciting", "scary", "dark", "gritty", "chilling", "thrilling", "ominous"] },
-    "Emotional": { genres: ["Drama", "Romance"], tags: ["emotional", "heartfelt", "sentimental", "inspiring", "moving"] },
-    "Mind-bending": { genres: ["Sci-Fi", "Mystery", "Fantasy"], tags: ["mind bending", "imaginative", "cerebral", "offbeat"] },
-    "Real stories": { genres: ["Documentary", "Biography", "History", "Reality"], tags: ["inspiring", "provocative", "investigative", "biographical"] },
-    "Comfort watch": { genres: ["Comedy", "Family", "Reality", "Romance"], tags: ["feel good", "heartfelt", "lighthearted", "cozy"] }
-  };
+  /*
+   * Moods come from TMDB keywords (what TMDB's own contributors tag a title with) plus a
+   * few genre searches, each with genres that rule a title out. The catalogue download
+   * asks TMDB which Netflix titles match each search, so a title is "Mind-bending" because
+   * it is tagged "plot twist" or "time loop", not because one of its genres is Fantasy.
+   * Ids are TMDB keyword and genre ids. Genres: 16 Animation, 18 Drama, 27 Horror,
+   * 28 Action, 35 Comedy, 53 Thriller, 80 Crime, 99 Documentary, 9648 Mystery,
+   * 10749 Romance, 10751 Family, 10752 War, 10762 Kids, 10764 Reality, 10767 Talk,
+   * 10768 War & Politics.
+   */
+  const MOOD_LIST = [
+    {
+      name: "Light and funny",
+      keywords: [383896, 288816, 279521, 193171, 210605, 9755, 8201],
+      queries: [
+        { type: "movie", with_genres: "35", without_genres: "27|53|80|18|10752" },
+        { type: "tv", with_genres: "35", without_genres: "80|9648|99|10768" },
+        { keywords: true, without_genres: "27|53|80" }
+      ],
+      fallback: { any: ["Comedy"], none: ["Horror", "Thriller", "Crime", "Drama", "War"] }
+    },
+    {
+      name: "Romantic",
+      keywords: [9840, 389245, 157303, 128, 3691, 282984],
+      queries: [
+        { type: "movie", with_genres: "10749", without_genres: "27" },
+        { keywords: true, without_genres: "27|99" }
+      ],
+      fallback: { any: ["Romance"], none: ["Horror"] }
+    },
+    {
+      name: "Tense and gripping",
+      keywords: [288394, 10410, 10714, 10349, 12565, 10051, 9748, 12570],
+      queries: [
+        { type: "movie", with_genres: "53|80|9648", without_genres: "35|16|10751|10749" },
+        { type: "tv", with_genres: "80|9648", without_genres: "35|16|10751|10762" },
+        { keywords: true, without_genres: "35|16|10751|10762" }
+      ],
+      fallback: { any: ["Thriller", "Crime", "Mystery"], none: ["Comedy", "Animation", "Family", "Romance"] }
+    },
+    {
+      name: "Emotional",
+      keywords: [156924, 365954, 9872, 10235, 293016, 319357, 167696, 278730, 697, 210540, 281585],
+      queries: [
+        { keywords: true, without_genres: "27|28|10751|10762|10764|10767" },
+        // pure dramas: no action, crime, thriller, comedy or fantasy alongside
+        { type: "movie", with_genres: "18", without_genres: "28|12|14|16|27|35|53|80|878|9648|10751|10752" },
+        { type: "tv", with_genres: "18", without_genres: "10759|10765|16|35|80|9648|10762|10768|10751" }
+      ],
+      fallback: { any: ["Drama"], none: ["Horror", "Action", "Comedy", "Family"] }
+    },
+    {
+      name: "Mind-bending",
+      keywords: [275311, 4379, 33465, 10854, 12565, 157171, 362567, 212737, 231173, 374835, 175629, 4565],
+      queries: [
+        { type: "movie", keywords: true, without_genres: "16|10751|35" },
+        { type: "tv", keywords: true, without_genres: "10751|10762|35" }
+      ],
+      fallback: { any: ["Sci-Fi"], none: ["Animation", "Family", "Comedy"] }
+    },
+    {
+      name: "Real stories",
+      keywords: [9672, 5565, 33722, 328926, 360939, 6165, 14641, 387501, 388501, 389980],
+      queries: [{ with_genres: "99" }, { keywords: true }],
+      fallback: { any: ["Documentary", "Biography"], none: [] }
+    },
+    {
+      name: "Comfort watch",
+      keywords: [193171, 383896, 319357, 326774, 9914, 248927, 288816, 279521, 210605, 167696],
+      queries: [{ keywords: true, without_genres: "27|53|80|10752|10768|9648" }],
+      fallback: { any: ["Comedy", "Family"], none: ["Horror", "Thriller", "Crime", "War"] }
+    }
+  ];
+  const MOOD_NAMES = MOOD_LIST.map((m) => m.name);
+  const MOODS = Object.fromEntries(MOOD_LIST.map((m) => [m.name, m]));
 
+  /** TMDB discover searches for every mood: [{mood, type, params}], one per title type. */
+  function moodQueries() {
+    const out = [];
+    MOOD_LIST.forEach((m, mood) => {
+      for (const q of m.queries)
+        for (const type of q.type ? [q.type] : ["movie", "tv"]) {
+          const params = {};
+          if (q.keywords) params.with_keywords = m.keywords.join("|");
+          if (q.with_genres) params.with_genres = q.with_genres;
+          if (q.without_genres) params.without_genres = q.without_genres;
+          out.push({ mood, type, params });
+        }
+    });
+    return out;
+  }
+
+  /** Moods for a title from its own TMDB keyword ids (used for a profile's favourites). */
+  function moodsFromKeywords(ids) {
+    const set = new Set(ids || []);
+    return MOOD_NAMES.filter((name) => MOODS[name].keywords.some((k) => set.has(k)));
+  }
+
+  /**
+   * d.moods (from the catalogue) decides when known. Without it (search results), the
+   * genres decide, with the genres that rule a mood out.
+   */
   function moodMatches(mood, d) {
     const m = MOODS[mood];
     if (!m) return true;
-    const tags = (d.nfMoods || []).map(norm);
-    if (tags.some((t) => m.tags.includes(t))) return true;
-    return (d.genres || []).some((g) => m.genres.includes(g));
+    if (Array.isArray(d.moods)) return d.moods.includes(mood);
+    const g = d.genres || [];
+    return g.some((x) => m.fallback.any.includes(x)) && !g.some((x) => m.fallback.none.includes(x));
   }
 
   // ---------- more ratings (links only; nothing is fetched from these sites) ----------
@@ -476,6 +631,9 @@
     fillEpisodeGaps,
     average,
     MOODS,
+    MOOD_NAMES,
+    moodQueries,
+    moodsFromKeywords,
     moodMatches,
     languageCode,
     ratingLinks,

@@ -59,6 +59,7 @@ a { color: var(--accent-2); }
 .pills { display: flex; flex-wrap: wrap; gap: 4px; }
 .pill { padding: 2px 6px; border-radius: 4px; background: var(--panel); font-size: 12px; font-weight: 700; }
 .pill.match { background: var(--accent); color: #fff; }
+.pill.seen { background: transparent; border: 1px solid var(--line); color: var(--muted); }
 
 .great { color: var(--great); }
 .good { color: var(--good); }

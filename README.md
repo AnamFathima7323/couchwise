@@ -38,15 +38,45 @@ To update, unzip the new release over the old folder and click the reload arrow 
 
 The settings page has these steps with links, in order.
 
-1. **Two free keys.** Each person uses their own key, so nobody's limits are shared.
-   - **TMDB** (what is on Netflix, posters, search, picks): create a free account at [themoviedb.org](https://www.themoviedb.org/signup), then under **Settings, API** request a key for personal use. Either the "API Key" or the "API Read Access Token" works.
-   - **OMDb** (IMDb, Rotten Tomatoes and Metacritic scores): request a free key at [omdbapi.com/apikey.aspx](https://www.omdbapi.com/apikey.aspx) and click the activation link in the email. The free key allows 1,000 lookups a day; scores are kept for two weeks and Couchwise stops just under the limit.
+1. **Two free keys.** Each person uses their own key, so nobody's limits are shared. Both are free and need no card. Step-by-step instructions are in [Getting your free keys](#getting-your-free-keys) below.
+   - **TMDB**: what is on Netflix, posters, search and picks.
+   - **OMDb**: IMDb, Rotten Tomatoes and Metacritic scores.
 
    Paste both, choose your Netflix country and press **Save and test**. Couchwise then loads the list of titles on Netflix in your country, which takes about a minute.
 
-2. **Profiles (optional, for personal picks).** On Netflix, open **Account, Profiles**, choose a profile, then **Watch history** (called "Viewing activity" on some versions of Netflix), and click **Download All** at the bottom. Back in Couchwise settings, give the profile a name, choose the downloaded `NetflixViewingHistory.csv` and press **Import**. Repeat for each profile you want picks for.
+2. **Profiles (optional, for personal picks).** On Netflix, open **Account, Profiles**, choose a profile, then **Watch history** (called "Viewing activity" on some versions of Netflix), and click **Download All** at the bottom. Back in Couchwise settings, give the profile a name, choose the downloaded `NetflixViewingHistory.csv` and press **Import**. Repeat for each profile you want picks for. Importing takes one to three minutes per profile (longer for a big history). It is not stuck: a progress line at the top of the settings page shows where it is, so keep that tab open until it says "Done".
 
 3. **Browse.** Click the Couchwise button in the toolbar.
+
+## Getting your free keys
+
+### TMDB key (about 3 minutes)
+
+1. Go to [themoviedb.org/signup](https://www.themoviedb.org/signup), create a free account, and click the link in the confirmation email TMDB sends you.
+2. Log in and open [Settings, API](https://www.themoviedb.org/settings/api) (your avatar at the top right, then **Settings**, then **API** in the left menu).
+3. Click **+ Create**.
+4. When asked "Is the intended use of our API for personal use?", choose **Yes, this is for my own personal use only**.
+5. Read and accept TMDB's terms of use.
+6. Fill in the short form. Anything sensible works, for example:
+   - **Application Name**: `Couchwise`
+   - **Application URL**: `https://github.com/AnamFathima7323/couchwise`
+   - **Application Summary**: `Personal Chrome extension to see ratings and pick what to watch.`
+   - Your name and contact details, which TMDB asks for every developer account.
+7. Submit. You are back on the API page, which now shows an **API Key** (32 characters) and a much longer **API Read Access Token**. Copy either one; Couchwise accepts both.
+
+### OMDb key (about 2 minutes, plus the email)
+
+1. Go to [omdbapi.com/apikey.aspx](https://www.omdbapi.com/apikey.aspx).
+2. Under **Account Type**, choose **FREE! (1,000 daily limit)**.
+3. Enter your email, first name, last name and a short note on how you will use it (for example `Personal Chrome extension`), then submit.
+4. OMDb emails you the key (8 characters) and an **activation link**. Click the link: the key does not work until you do.
+5. The email can take a while, especially for Hotmail, Outlook, Live and Yahoo addresses. Check your spam folder. If nothing arrives within an hour, OMDb's page says to contact them directly.
+
+### Putting them in
+
+Open Couchwise's settings (it opens on install, or right-click the toolbar button and choose **Options**), paste both keys, choose your Netflix country and press **Save and test**. It says "Both keys work." when they are right. If it says the OMDb key is not valid, the activation link has probably not been clicked yet.
+
+Keep your keys to yourself: anyone with them could use up your daily limits. They are stored only in your browser.
 
 ## How the picks work
 
@@ -54,6 +84,8 @@ The settings page has these steps with links, in order.
 2. The favourites (up to 40) are looked up on TMDB and their "recommendations" lists are combined. A title recommended by several favourites rises to the top. Titles already watched, and titles not on Netflix in your country, are left out.
 3. Each pick's match is shown as a percentage. Other titles get a lower score from how well their genres and language fit the profile.
 4. The slider blends that match with the public rating. On "My taste", ratings are ignored. Towards "Ratings", poorly rated titles sink, though picks from your own favourites keep half their weight.
+
+**Moods** come from TMDB's keywords, the tags its contributors add to each title ("plot twist", "time loop", "tearjerker", "based on true story", "sitcom"...), plus a few genre searches with genres that rule a mood out. So a film is "Mind-bending" because it is tagged with a twist or a time loop, not just because it is Fantasy. The same moods feed the picks: if what you watch is mostly emotional or mostly mind-bending, titles with that mood score higher for you. A title can have several moods, and some have none when TMDB has no tags for it.
 
 TMDB's terms allow keeping its data for at most six months, so Couchwise rebuilds picks after about three months (when you open the settings page) and removes them after about five, counting the age of the oldest TMDB data in them. Your imported history stays, and the settings page rebuilds the picks from it.
 

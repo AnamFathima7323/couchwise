@@ -13,6 +13,12 @@
   const MAX_PAGES = 500; // TMDB serves at most 500 pages per query
   const SOURCES = 40; // favourites used to find recommendations
   const PICKS = 150;
+  const MOOD_PAGES = 100; // up to 2,000 matches per mood search
+  // TMDB's popularity order shifts between pages, so paging through it skips and repeats
+  // titles (on one test it lost 8 of 3,172 shows). Release-date order is stable; each
+  // title still keeps its popularity for sorting on the page.
+  const STABLE_ORDER = { tv: "first_air_date.desc", movie: "primary_release_date.desc" };
+  const CATALOGUE_VERSION = 2; // 2: items carry moods
 
   const noop = () => {};
 
@@ -61,7 +67,7 @@
       const query = (page) =>
         A.tmdb(
           "/discover/" + type,
-          { watch_region: region, with_watch_providers: NETFLIX_PROVIDER, with_watch_monetization_types: "flatrate", sort_by: "popularity.desc", page },
+          { watch_region: region, with_watch_providers: NETFLIX_PROVIDER, with_watch_monetization_types: "flatrate", sort_by: STABLE_ORDER[type], page },
           settings
         );
       const first = await query(1);
@@ -80,9 +86,38 @@
         );
       await Promise.all(rest);
     }
-    const catalogue = { region, at: Date.now(), items: [...items.values()] };
+    await addMoods(items, region, settings, progress);
+    const catalogue = { v: CATALOGUE_VERSION, region, at: Date.now(), items: [...items.values()] };
     await chrome.storage.local.set({ catalogue });
     return catalogue;
+  }
+
+  /** Marks each catalogue item with the moods TMDB's keyword and genre searches put it in (item.m: mood indexes). */
+  async function addMoods(items, region, settings, progress) {
+    for (const it of items.values()) it.m = [];
+    const queries = C.moodQueries();
+    let done = 0;
+    await Promise.all(
+      queries.map(async (q) => {
+        const found = new Set();
+        for (let page = 1; page <= MOOD_PAGES; page++) {
+          const d = await A.tmdb(
+            "/discover/" + q.type,
+            { watch_region: region, with_watch_providers: NETFLIX_PROVIDER, with_watch_monetization_types: "flatrate", sort_by: STABLE_ORDER[q.type], page, ...q.params },
+            settings
+          );
+          for (const r of (d && d.results) || []) found.add(q.type + ":" + r.id);
+          if (!d || page >= (d.total_pages || 1)) break;
+        }
+        for (const k of found) {
+          const it = items.get(k);
+          if (it && !it.m.includes(q.mood)) it.m.push(q.mood);
+        }
+        done++;
+        progress(`Sorting titles by mood: ${done} of ${queries.length}`);
+      })
+    );
+    for (const it of items.values()) it.m.sort((a, b) => a - b);
   }
 
   /** The stored catalogue if it is fresh for the region, else a new download. Waits for a download already running. */
@@ -96,7 +131,7 @@
   }
 
   function isFresh(catalogue, region) {
-    return !!(catalogue && catalogue.region === region && Date.now() - catalogue.at < CATALOGUE_TTL);
+    return !!(catalogue && catalogue.v === CATALOGUE_VERSION && catalogue.region === region && Date.now() - catalogue.at < CATALOGUE_TTL);
   }
 
   function indexCatalogue(catalogue) {
@@ -151,6 +186,44 @@
           language: best.original_language || ""
         }
       : null;
+    await A.cacheSet(cacheKey, out, 30 * C.DAY_MS);
+    return out;
+  }
+
+  /**
+   * Moods of the titles a profile watched: from the catalogue for titles still on Netflix,
+   * and from TMDB's keywords for the most-watched others (one cached request each).
+   */
+  async function addFavouriteMoods(matched, catalogue, settings, progress) {
+    const byKey = new Map(catalogue.items.map((i) => [i.k, i]));
+    const missing = [];
+    for (const it of matched) {
+      const c = byKey.get(it.key);
+      if (c && Array.isArray(c.m)) it.moods = c.m.map((i) => C.MOOD_NAMES[i]).filter(Boolean);
+      else missing.push(it);
+    }
+    const top = missing.filter((i) => i.weight > 0).sort((a, b) => b.weight - a.weight).slice(0, SOURCES);
+    let done = 0;
+    await Promise.all(
+      top.map(async (it) => {
+        try {
+          it.moods = C.moodsFromKeywords(await keywordIds(it.key, settings));
+        } catch (e) {
+          if (e && e.code === "auth") throw e;
+        }
+        done++;
+        if (done % 10 === 0 || done === top.length) progress(`Reading the moods of your favourites: ${done} of ${top.length}`);
+      })
+    );
+  }
+
+  async function keywordIds(key, settings) {
+    const cacheKey = "kw:" + key;
+    const cached = await A.cacheGet(cacheKey);
+    if (cached !== undefined) return cached;
+    const [type, id] = key.split(":");
+    const d = await A.tmdb(`/${type}/${id}/keywords`, {}, settings);
+    const out = ((d && (d.results || d.keywords)) || []).map((k) => k.id);
     await A.cacheSet(cacheKey, out, 30 * C.DAY_MS);
     return out;
   }
@@ -219,6 +292,7 @@
     const today = new Date().toISOString().slice(0, 10);
     const matched = items.filter((i) => i.key);
     for (const it of matched) it.weight = C.engagementWeight(it, today);
+    await addFavouriteMoods(matched, catalogue, settings, progress);
     const taste = C.buildTaste(matched);
 
     const sources = matched
