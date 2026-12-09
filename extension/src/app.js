@@ -1,0 +1,587 @@
+/*
+ * The Couchwise page: everything on Netflix in your country, with ratings, filters,
+ * personal picks per profile, search, and a details view with episode ratings.
+ * Runs as an extension page; nothing here touches netflix.com. All outside text is
+ * inserted with textContent, never as HTML.
+ */
+(() => {
+  "use strict";
+  const C = self.RLCore;
+  const A = self.RLApi;
+  const B = self.RLBuilder;
+  const L = self.RLLookups;
+  const $ = (id) => document.getElementById(id);
+  const IMG = "https://image.tmdb.org/t/p/";
+  const PAGE = 60;
+
+  const el = (tag, attrs, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === "class") n.className = v;
+      else if (k === "text") n.textContent = v;
+      else if (k.startsWith("on") && typeof v === "function") n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? "" : String(v));
+    }
+    for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) n.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    return n;
+  };
+
+  const ratingClass = (r) => (r == null ? "na" : r >= 8 ? "great" : r >= 7 ? "good" : r >= 6 ? "ok" : "poor");
+  const rtClass = (v) => (v == null ? "na" : v >= 60 ? "fresh" : "rotten");
+  const posterUrl = (path, size) => (path && /^\/[\w.-]+$/.test(path) ? IMG + size + path : "");
+
+  // ---------- state ----------
+
+  let settings = null;
+  let profiles = {};
+  let catalogue = null; // {pool, byKey, genres, languages, region, at}
+  let searchItems = null; // results of a search, or null when browsing
+  const scores = new Map(); // key -> {imdb, rt} once looked up
+  const view = { profileId: "", sort: "match", genre: "", lang: "", mood: "", kind: "", minRating: 0, hideWatched: true, ratingsWeight: 25, limit: PAGE };
+
+  function indexCatalogue(raw) {
+    const pool = ((raw && raw.items) || []).map((i) => ({
+      key: i.k,
+      title: i.t,
+      original: i.o,
+      year: i.y,
+      kind: i.k.startsWith("tv:") ? "series" : "movie",
+      genres: i.g || [],
+      langCode: i.l || "",
+      languages: i.l ? [C.languageName(i.l)] : [],
+      tmdbVote: i.c >= 20 ? i.v : null, // a handful of votes is noise
+      popularity: i.p || 0,
+      poster: i.i || "",
+      normTitle: C.norm(i.t),
+      onNetflix: true
+    }));
+    const langCount = {};
+    for (const x of pool) for (const l of x.languages) langCount[l] = (langCount[l] || 0) + 1;
+    return {
+      pool,
+      byKey: new Map(pool.map((i) => [i.key, i])),
+      region: raw && raw.region,
+      at: raw && raw.at,
+      genres: [...new Set(pool.flatMap((x) => x.genres))].sort(),
+      languages: Object.entries(langCount).sort((a, b) => b[1] - a[1]).map(([l]) => l)
+    };
+  }
+
+  async function loadState() {
+    await B.expireProfiles(); // TMDB data is kept for at most six months
+    settings = await A.getSettings();
+    const got = await chrome.storage.local.get(["profiles", "catalogue", "appView"]);
+    profiles = got.profiles || {};
+    for (const p of Object.values(profiles)) p.recIndex = Object.fromEntries((p.recs || []).map((r) => [r.key, r]));
+    catalogue = indexCatalogue(got.catalogue);
+    Object.assign(view, pick(got.appView || {}, ["profileId", "sort", "hideWatched", "ratingsWeight"]));
+    if (!profiles[view.profileId]) view.profileId = Object.keys(profiles)[0] || "";
+    if (!view.profileId && view.sort === "match") view.sort = "rating";
+  }
+
+  const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+
+  function saveView() {
+    chrome.storage.local.set({ appView: pick(view, ["profileId", "sort", "hideWatched", "ratingsWeight"]) });
+  }
+
+  // ---------- notices ----------
+
+  function notice(parts, kind) {
+    const box = $("notice");
+    box.textContent = "";
+    if (!parts) {
+      box.hidden = true;
+      return;
+    }
+    box.className = "notice " + (kind || "");
+    // progress lines change many times a second; a screen reader should not read each one
+    box.setAttribute("aria-live", kind === "progress" ? "off" : "polite");
+    box.append(...[].concat(parts));
+    box.hidden = false;
+  }
+
+  const settingsLink = (text) => el("a", { href: "options.html", target: "_blank", rel: "noopener" }, text || "Open settings");
+
+  async function ensureCatalogue() {
+    if (!settings.tmdbKey) {
+      notice(["Welcome to Couchwise. Add your two free keys to get started. ", settingsLink("Open settings")], "warn");
+      return;
+    }
+    const region = settings.region || A.guessRegion();
+    // an empty catalogue still counts as fresh, so a country with nothing listed is not downloaded on every visit
+    const fresh = catalogue.region === region && Date.now() - catalogue.at < 3 * C.DAY_MS;
+    if (fresh) return;
+    notice("Loading what is on Netflix in your country...", "progress");
+    try {
+      const raw = await B.getCatalogue(settings, (t) => notice(t, "progress"));
+      catalogue = indexCatalogue(raw);
+      notice(null);
+    } catch (e) {
+      if (catalogue.pool.length) notice(["Could not refresh the catalogue (" + e.message + "). Showing the last one.", " ", settingsLink()], "warn");
+      else notice(["Could not load the catalogue: " + e.message + ". ", settingsLink()], "error");
+    }
+  }
+
+  async function checkSetup() {
+    const msgs = [];
+    if (!settings.omdbKey) msgs.push(["Add your OMDb key in ", settingsLink("Settings"), " to see IMDb and Rotten Tomatoes scores."]);
+    const expired = await B.orphanHistories();
+    if (expired.length) msgs.push(["Picks for " + expired.map((h) => h.name).join(" and ") + " expired after six months. Rebuild them in ", settingsLink("Settings"), "."]);
+    else if (!Object.keys(profiles).length) msgs.push(["For personal picks, import a Netflix profile's viewing history in ", settingsLink("Settings"), "."]);
+    const stale = await B.staleProfiles();
+    if (stale.length) msgs.push(["Picks for " + stale.map((p) => p.name).join(" and ") + " are a few months old. Rebuild them in ", settingsLink("Settings"), "."]);
+    if (msgs.length && $("notice").hidden) notice(msgs.map((m) => el("div", {}, m)), "info");
+  }
+
+  // ---------- filters and list ----------
+
+  function fillSelect(sel, options, value) {
+    sel.textContent = "";
+    for (const [v, t] of options) sel.append(el("option", { value: v, selected: String(value) === String(v) }, t));
+  }
+
+  function renderControls() {
+    const prof = profiles[view.profileId];
+    const seg = $("profiles");
+    seg.textContent = "";
+    for (const p of Object.values(profiles))
+      seg.append(
+        el(
+          "button",
+          {
+            type: "button",
+            class: p.id === view.profileId ? "on" : "",
+            "aria-pressed": p.id === view.profileId ? "true" : "false",
+            onclick: () => {
+              view.profileId = p.id;
+              view.limit = PAGE;
+              saveView();
+              renderControls();
+              renderList();
+            }
+          },
+          p.name
+        )
+      );
+    fillSelect($("sort"), [...(prof ? [["match", "Best for " + prof.name]] : []), ["rating", "Rating"], ["rt", "Rotten Tomatoes"], ["popular", "Popular now"], ["newest", "Newest"]], view.sort);
+    fillSelect($("mood"), [["", "Any mood"], ...Object.keys(C.MOODS).map((m) => [m, m])], view.mood);
+    fillSelect($("genre"), [["", "Any genre"], ...catalogue.genres.map((g) => [g, g])], view.genre);
+    fillSelect($("lang"), [["", "Any language"], ...catalogue.languages.map((l) => [l, l])], view.lang);
+    $("kind").value = view.kind;
+    $("minRating").value = String(view.minRating);
+    $("hideWatched").checked = view.hideWatched;
+    $("slider").hidden = !prof;
+    $("ratingsWeight").value = String(view.ratingsWeight);
+  }
+
+  function watchedBy(prof, it) {
+    if (!prof) return 0;
+    return (prof.watched && prof.watched[it.key]) || (prof.watchedTitles && prof.watchedTitles[it.normTitle]) || 0;
+  }
+
+  function bestRating(it) {
+    const s = scores.get(it.key);
+    return s && s.imdb != null ? s.imdb : it.tmdbVote;
+  }
+
+  function filtered() {
+    const prof = profiles[view.profileId];
+    const source = searchItems || catalogue.pool;
+    const out = [];
+    for (const it of source) {
+      if (view.kind && it.kind !== view.kind) continue;
+      if (view.genre && !it.genres.includes(view.genre)) continue;
+      if (view.lang && !it.languages.includes(view.lang)) continue;
+      if (view.mood && !C.moodMatches(view.mood, { genres: it.genres })) continue;
+      const r = bestRating(it);
+      if (view.minRating && (r == null || r < view.minRating)) continue;
+      if (view.hideWatched && !searchItems && watchedBy(prof, it)) continue;
+      const m = prof ? C.personalMatch(prof, it, it.key) : { pct: 0, rec: false, why: "" };
+      out.push({ it, r, m, s: C.rankScore(m.pct / 100, r, m.rec, view.ratingsWeight) });
+    }
+    if (searchItems) return out; // keep TMDB's relevance order for searches
+    const rt = (x) => {
+      const s = scores.get(x.it.key);
+      return s && s.rt != null ? s.rt : -1;
+    };
+    const sorters = {
+      match: (a, b) => b.s - a.s,
+      rating: (a, b) => (b.r ?? -1) - (a.r ?? -1) || b.it.popularity - a.it.popularity,
+      rt: (a, b) => rt(b) - rt(a) || b.it.popularity - a.it.popularity,
+      popular: (a, b) => b.it.popularity - a.it.popularity,
+      newest: (a, b) => String(b.it.year).localeCompare(String(a.it.year)) || b.it.popularity - a.it.popularity
+    };
+    return out.sort(sorters[view.sort] || sorters.popular);
+  }
+
+  function pillsFor(it, m, prof) {
+    const s = scores.get(it.key);
+    const pills = [];
+    if (s && s.imdb != null) pills.push(el("span", { class: "pill " + ratingClass(s.imdb), text: "IMDb " + s.imdb.toFixed(1) }));
+    else if (it.tmdbVote != null) pills.push(el("span", { class: "pill " + ratingClass(it.tmdbVote), title: "TMDB viewer rating", text: "TMDB " + it.tmdbVote.toFixed(1) }));
+    if (s && s.rt != null) pills.push(el("span", { class: "pill " + rtClass(s.rt), text: "RT " + s.rt + "%" }));
+    if (prof && it.onNetflix) pills.push(el("span", { class: "pill match", text: m.pct + "% match" }));
+    if (!it.onNetflix) pills.push(el("span", { class: "pill na", text: "Not on Netflix here" }));
+    return pills;
+  }
+
+  const shownMatch = new Map();
+  let cardObserver = null;
+
+  function renderList() {
+    const prof = profiles[view.profileId];
+    const list = filtered();
+    const shown = list.slice(0, view.limit);
+    if (cardObserver) cardObserver.disconnect();
+    cardObserver = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          cardObserver.unobserve(e.target);
+          fillScores(e.target.dataset.key);
+        }
+      },
+      { rootMargin: "200px" }
+    );
+    const box = $("list");
+    box.textContent = "";
+    for (const x of shown) {
+      shownMatch.set(x.it.key, x.m);
+      const card = el(
+        "button",
+        { type: "button", class: "card", "data-key": x.it.key, onclick: () => openDetail(x.it) },
+        el("div", { class: "poster" }, x.it.poster ? el("img", { src: posterUrl(x.it.poster, "w185"), alt: "", loading: "lazy" }) : el("span", { class: "noposter", text: x.it.title })),
+        el("div", { class: "card-body" }, el("div", { class: "card-title", text: x.it.title }), el("div", { class: "muted small", text: [x.it.year, x.it.kind === "series" ? "Show" : "Film", x.it.languages[0]].filter(Boolean).join(" · ") }), el("div", { class: "pills" }, pillsFor(x.it, x.m, prof)), x.m.why ? el("div", { class: "muted small why", text: "Because you watched " + x.m.why }) : null)
+      );
+      box.append(card);
+      if (!scores.has(x.it.key) && settings.omdbKey && settings.tmdbKey) cardObserver.observe(card);
+    }
+    const where = catalogue.region ? " on Netflix (" + catalogue.region + ")" : "";
+    $("summary").textContent = searchItems ? list.length + " results for “" + $("search").value.trim() + "”" : list.length.toLocaleString() + " titles" + where;
+    $("more").hidden = list.length <= shown.length;
+  }
+
+  const filling = new Set();
+  let warnedLimit = false;
+  async function fillScores(key) {
+    if (!key || scores.has(key) || filling.has(key)) return;
+    filling.add(key);
+    try {
+      const r = await L.scoresFor(key);
+      scores.set(key, r && r.found ? { imdb: r.imdb, rt: r.rt } : { imdb: null, rt: null });
+    } catch (e) {
+      if (e && (e.code === "limit" || e.code === "auth") && !warnedLimit) {
+        warnedLimit = true;
+        notice([e.message + ". ", settingsLink()], "warn");
+      }
+      return; // not stored, so it can try again later
+    } finally {
+      filling.delete(key);
+    }
+    // Redraw only this card's pills; re-sorting while scrolling would make cards jump.
+    const card = $("list").querySelector('.card[data-key="' + CSS.escape(key) + '"] .pills');
+    const it = (searchItems && searchItems.find((x) => x.key === key)) || catalogue.byKey.get(key);
+    if (card && it) card.replaceChildren(...pillsFor(it, shownMatch.get(key) || { pct: 0 }, profiles[view.profileId]));
+  }
+
+  // ---------- search ----------
+
+  let genreMap = null;
+  async function genres() {
+    if (genreMap) return genreMap;
+    const [tv, mv] = await Promise.all([A.tmdb("/genre/tv/list"), A.tmdb("/genre/movie/list")]);
+    genreMap = {};
+    for (const g of [...((tv && tv.genres) || []), ...((mv && mv.genres) || [])]) genreMap[g.id] = g.name;
+    return genreMap;
+  }
+
+  let searchToken = 0;
+  async function runSearch(q) {
+    const token = ++searchToken;
+    if (!q) {
+      searchItems = null;
+      view.limit = PAGE;
+      renderList();
+      return;
+    }
+    if (!settings.tmdbKey) return notice(["Add your TMDB key to search. ", settingsLink()], "warn");
+    if ($("notice").classList.contains("error")) notice(null);
+    $("summary").textContent = "Searching...";
+    try {
+      const [res, gmap] = await Promise.all([A.tmdb("/search/multi", { query: q, include_adult: "false" }), genres()]);
+      if (token !== searchToken) return;
+      searchItems = ((res && res.results) || [])
+        .filter((r) => r.media_type === "tv" || r.media_type === "movie")
+        .map((r) => {
+          const key = r.media_type + ":" + r.id;
+          const known = catalogue.byKey.get(key);
+          if (known) return known;
+          return {
+            key,
+            title: r.name || r.title || "",
+            original: r.original_name || r.original_title || "",
+            year: (r.first_air_date || r.release_date || "").slice(0, 4),
+            kind: r.media_type === "tv" ? "series" : "movie",
+            genres: C.canonicalGenres((r.genre_ids || []).map((id) => gmap[id]).filter(Boolean)),
+            langCode: r.original_language || "",
+            languages: r.original_language ? [C.languageName(r.original_language)] : [],
+            tmdbVote: r.vote_count >= 20 ? Math.round(r.vote_average * 10) / 10 : null,
+            popularity: r.popularity || 0,
+            poster: /^\/[\w.-]+$/.test(r.poster_path || "") ? r.poster_path : "",
+            normTitle: C.norm(r.name || r.title),
+            onNetflix: false
+          };
+        });
+      view.limit = PAGE;
+      renderList();
+    } catch (e) {
+      if (token !== searchToken) return;
+      notice(["Search failed: " + e.message + ". ", settingsLink()], "error");
+      searchItems = null;
+      renderList();
+    }
+  }
+
+  // ---------- details ----------
+
+  let detailToken = 0;
+  let lastFocus = null;
+  let lastKey = "";
+
+  function closeDetail() {
+    $("detail").hidden = true;
+    $("detail-backdrop").hidden = true;
+    detailToken++;
+    // the card may have been redrawn while the details were open; find it again by key
+    const back = lastFocus && lastFocus.isConnected && lastFocus !== document.body ? lastFocus : $("list").querySelector('.card[data-key="' + CSS.escape(lastKey) + '"]') || $("search");
+    back.focus();
+  }
+
+  /** Keeps Tab inside the open details, as a modal dialog should. */
+  function trapFocus(e) {
+    if (e.key !== "Tab" || $("detail").hidden) return;
+    const items = [...$("detail").querySelectorAll("a[href], button:not([disabled])")].filter((x) => x.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !$("detail").contains(document.activeElement))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !$("detail").contains(document.activeElement))) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  function score(name, value, sub, cls, href) {
+    const inner = [el("div", { class: "score-name", text: name }), el("div", { class: "score-val " + cls, text: value }), el("div", { class: "muted small", text: sub || "" })];
+    return href ? el("a", { class: "score", href, target: "_blank", rel: "noopener noreferrer" }, inner) : el("div", { class: "score" }, inner);
+  }
+
+  function errorBox(what, e) {
+    return el("div", { class: "muted" }, what + ": " + ((e && e.message) || "unavailable") + " ", e && (e.code === "auth" || e.code === "nokey") ? settingsLink() : null);
+  }
+
+  async function openDetail(it) {
+    const token = ++detailToken;
+    lastFocus = document.activeElement;
+    lastKey = it.key;
+    const box = $("detail");
+    box.textContent = "";
+    const close = el("button", { class: "x", type: "button", "aria-label": "Close", onclick: closeDetail }, "×");
+    const [type, id] = it.key.split(":");
+    const head = el(
+      "div",
+      { class: "detail-head" },
+      it.poster ? el("img", { class: "detail-poster", src: posterUrl(it.poster, "w342"), alt: "" }) : null,
+      el(
+        "div",
+        {},
+        el("h2", { text: it.title }),
+        el("div", { class: "muted", text: [it.year, it.kind === "series" ? "Show" : "Film", it.languages[0], it.genres.join(", ")].filter(Boolean).join(" · ") }),
+        el(
+          "div",
+          { class: "actions" },
+          el("a", { class: "btn", href: "https://www.netflix.com/search?q=" + encodeURIComponent(it.title), target: "_blank", rel: "noopener noreferrer" }, it.onNetflix ? "Watch on Netflix" : "Search Netflix"),
+          el("a", { class: "btn quiet", href: "https://www.themoviedb.org/" + type + "/" + id, target: "_blank", rel: "noopener noreferrer" }, "TMDB page")
+        )
+      )
+    );
+    const scoresBox = el("div", { class: "scores" }, el("div", { class: "muted", text: "Looking up scores..." }));
+    const personal = el("div", { class: "facts" });
+    const about = el("div", { class: "about" });
+    const episodesBox = el("div", { class: "episodes" });
+    box.append(close, head, scoresBox, personal, about, episodesBox);
+    box.hidden = false;
+    $("detail-backdrop").hidden = false;
+    close.focus();
+
+    for (const p of Object.values(profiles)) {
+      const w = watchedBy(p, it);
+      let text;
+      if (w === -1) text = "rated it thumbs down";
+      else if (w) text = it.kind === "series" && w > 1 ? "watched " + w + " episodes" : "watched";
+      else {
+        const m = C.personalMatch(p, it, it.key);
+        text = m.pct + "% match" + (m.why ? ", because you watched " + m.why : "");
+      }
+      personal.append(el("div", {}, el("b", { text: p.name + ": " }), text));
+    }
+
+    let d = null;
+    try {
+      d = await L.details({ key: it.key });
+    } catch (e) {
+      if (token === detailToken) about.append(errorBox("Details", e));
+    }
+    if (token !== detailToken) return;
+    if (d) {
+      if (d.overview) about.append(el("p", { class: "overview", text: d.overview }));
+      if (d.keywords.length) about.append(el("div", { class: "label", text: "Tags on TMDB" }), el("div", { class: "chips" }, d.keywords.map((k) => el("span", { class: "chip", text: k }))));
+      if (d.reviewCount) about.append(el("a", { class: "reviews", href: "https://www.themoviedb.org/" + type + "/" + id + "/reviews", target: "_blank", rel: "noopener noreferrer" }, "Read " + d.reviewCount + " review" + (d.reviewCount === 1 ? "" : "s") + " on TMDB"));
+    }
+    const links = C.ratingLinks({ title: it.title, originalTitle: (d && d.originalTitle) || it.original, language: (d && d.originalLanguage) || it.langCode, kind: it.kind, year: it.year });
+    if (links.length) about.append(el("div", { class: "label", text: "More ratings" }), el("div", { class: "chips" }, links.map((l) => el("a", { class: "chip out", href: l.url, target: "_blank", rel: "noopener noreferrer" }, l.site))));
+
+    scoresBox.textContent = "";
+    if (!settings.omdbKey) scoresBox.append(el("div", { class: "muted" }, "Add your OMDb key to see IMDb and Rotten Tomatoes scores. ", settingsLink()));
+    else if (!d || !d.imdbID) scoresBox.append(el("div", { class: "muted", text: "No IMDb entry found for this title." }));
+    else {
+      let s = null;
+      try {
+        s = await L.lookup({ imdbID: d.imdbID });
+      } catch (e) {
+        if (token === detailToken) scoresBox.append(errorBox("Scores", e));
+      }
+      if (token !== detailToken) return;
+      if (s && s.found) {
+        scores.set(it.key, { imdb: s.imdb, rt: s.rt });
+        scoresBox.append(
+          score("IMDb", s.imdb != null ? s.imdb.toFixed(1) + "/10" : "n/a", s.votes ? C.fmtVotes(s.votes) + " votes" : "", ratingClass(s.imdb), "https://www.imdb.com/title/" + s.imdbID + "/"),
+          score("Rotten Tomatoes", s.rt != null ? s.rt + "%" : "n/a", "critics", rtClass(s.rt), "https://www.rottentomatoes.com/search?search=" + encodeURIComponent(it.title)),
+          ...(s.metacritic != null ? [score("Metacritic", String(s.metacritic), "critics", ratingClass(s.metacritic / 10), null)] : [])
+        );
+        if (s.awards) personal.prepend(el("div", {}, el("b", { text: "Awards: " }), s.awards));
+      } else if (s) scoresBox.append(el("div", { class: "muted", text: "No scores found for this title." }));
+    }
+
+    if (it.kind === "series" && d && d.imdbID && settings.omdbKey) {
+      episodesBox.append(el("div", { class: "muted", text: "Episode ratings: loading..." }));
+      try {
+        const e = await L.episodes({ imdbID: d.imdbID, seasons: d.seasons });
+        if (token !== detailToken) return;
+        episodesBox.textContent = "";
+        episodesBox.append(renderEpisodes(e));
+      } catch (e) {
+        if (token !== detailToken) return;
+        episodesBox.textContent = "";
+        episodesBox.append(errorBox("Episode ratings", e));
+      }
+    }
+  }
+
+  function renderEpisodes(e) {
+    const wrap = el("div", {}, el("div", { class: "label", text: "Episode ratings" }));
+    const seasons = (e && e.seasons) || [];
+    if (!seasons.length) {
+      wrap.append(el("div", { class: "muted", text: "No episode ratings found." }));
+      return wrap;
+    }
+    const grid = el("div", { class: "ep-grid", role: "table", "aria-label": "Episode ratings by season" });
+    for (const s of seasons) {
+      const avg = C.average(s.episodes.filter((x) => x.src !== "tmdb").map((x) => x.rating));
+      grid.append(
+        el(
+          "div",
+          { class: "season", role: "row" },
+          el("span", { class: "season-name", role: "rowheader", text: "S" + s.season }),
+          el("span", { class: "season-avg " + ratingClass(avg), title: "Season average (IMDb)", text: avg != null ? avg.toFixed(1) : "-" }),
+          el(
+            "span",
+            { class: "cells" },
+            s.episodes.map((x) => {
+              const label = "S" + s.season + "E" + x.ep + " " + x.title + ": " + (x.rating == null ? "no rating" : x.rating + (x.src === "tmdb" ? " on TMDB (IMDb has no rating)" : " on IMDb"));
+              return el("span", { class: "cell " + ratingClass(x.rating) + (x.src === "tmdb" ? " tmdb" : ""), role: "cell", title: label, "aria-label": label }, x.rating != null ? x.rating.toFixed(1) : "-");
+            })
+          )
+        )
+      );
+    }
+    wrap.append(grid);
+    if (seasons.some((s) => s.episodes.some((x) => x.src === "tmdb")))
+      wrap.append(el("div", { class: "muted small", text: "Underlined numbers are TMDB viewer ratings, shown where IMDb has none. TMDB ratings usually run a little lower than IMDb." }));
+    const best = seasons
+      .flatMap((s) => s.episodes.map((x) => ({ ...x, s: s.season })))
+      .filter((x) => x.rating != null && x.src !== "tmdb")
+      .sort((a, b) => b.rating - a.rating)[0];
+    if (best) wrap.append(el("div", { class: "muted small", text: "Best rated episode: S" + best.s + "E" + best.ep + " " + best.title + " (" + best.rating + ")" }));
+    return wrap;
+  }
+
+  // ---------- wiring ----------
+
+  function onFilter(id, key, parse) {
+    $(id).addEventListener("change", (e) => {
+      view[key] = parse ? parse(e.target) : e.target.value;
+      view.limit = PAGE;
+      if (["sort", "hideWatched", "ratingsWeight"].includes(key)) saveView();
+      renderList();
+    });
+  }
+
+  async function init() {
+    await loadState();
+    renderControls();
+    renderList();
+    onFilter("sort", "sort");
+    onFilter("mood", "mood");
+    onFilter("genre", "genre");
+    onFilter("lang", "lang");
+    onFilter("kind", "kind");
+    onFilter("minRating", "minRating", (t) => parseFloat(t.value) || 0);
+    onFilter("hideWatched", "hideWatched", (t) => t.checked);
+    onFilter("ratingsWeight", "ratingsWeight", (t) => parseInt(t.value, 10) || 0);
+    $("more").addEventListener("click", () => {
+      view.limit += PAGE;
+      renderList();
+    });
+    let timer = null;
+    $("search").addEventListener("input", (e) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => runSearch(e.target.value.trim()), 400);
+    });
+    $("search-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      clearTimeout(timer);
+      runSearch($("search").value.trim());
+    });
+    $("home").addEventListener("click", (e) => {
+      e.preventDefault();
+      $("search").value = "";
+      runSearch("");
+    });
+    $("detail-backdrop").addEventListener("click", closeDetail);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !$("detail").hidden) closeDetail();
+      else trapFocus(e);
+    });
+    chrome.storage.onChanged.addListener(async (changes, area) => {
+      if (area !== "local" || !(changes.settings || changes.profiles || changes.catalogue)) return;
+      await loadState();
+      renderControls();
+      renderList();
+      if (changes.settings) ensureCatalogue().then(() => {
+        renderControls();
+        renderList();
+      });
+    });
+    await ensureCatalogue();
+    renderControls();
+    renderList();
+    await checkSetup();
+  }
+
+  init().catch((e) => notice("Something went wrong: " + ((e && e.message) || e), "error"));
+})();

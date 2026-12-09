@@ -1,0 +1,31 @@
+name: release
+
+# Pushing a tag like v1.0.0 tests the code, zips the extension folder and attaches the zip
+# to a GitHub release. The same zip can be uploaded to the Chrome Web Store and Edge Add-ons.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run check
+      - run: npm test
+      - name: Tag matches the manifest version
+        run: |
+          v=$(node -p "require('./extension/manifest.json').version")
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match manifest version $v"; exit 1; }
+      - name: Zip the extension
+        run: cd extension && zip -r -X "../couchwise-${GITHUB_REF_NAME#v}.zip" . -x '.*'
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "couchwise-${GITHUB_REF_NAME#v}.zip" --title "Couchwise $GITHUB_REF_NAME" --generate-notes

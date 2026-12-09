@@ -1,0 +1,19 @@
+# keys and personal data never belong in this repo
+config.js
+*.key
+.env*
+*.tsv
+*.csv
+!tests/fixtures/*.csv
+
+# build output
+*.zip
+*.crx
+*.pem
+node_modules/
+
+# editors and OS
+.DS_Store
+.vscode/
+.idea/
+__pycache__/

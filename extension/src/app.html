@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Couchwise</title>
+    <link rel="icon" href="../icons/icon-32.png" />
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="#" id="home" aria-label="Couchwise home">
+        <img src="../icons/icon-48.png" alt="" width="28" height="28" />
+        <span>Couchwise</span>
+      </a>
+      <form id="search-form" class="search" role="search">
+        <input id="search" type="search" placeholder="Search any film or show" aria-label="Search any film or show" autocomplete="off" />
+      </form>
+      <div id="profiles" class="seg" role="group" aria-label="Profile"></div>
+      <a class="settings-link" href="options.html" target="_blank" rel="noopener">Settings</a>
+    </header>
+
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <div class="layout">
+      <aside class="filters" aria-label="Filters">
+        <label>Sort <select id="sort"></select></label>
+        <label>Mood <select id="mood"></select></label>
+        <label>Genre <select id="genre"></select></label>
+        <label>Language <select id="lang"></select></label>
+        <label>Type
+          <select id="kind">
+            <option value="">Shows and films</option>
+            <option value="series">Shows</option>
+            <option value="movie">Films</option>
+          </select>
+        </label>
+        <label>Minimum rating
+          <select id="minRating">
+            <option value="0">Any</option>
+            <option value="6">6+</option>
+            <option value="7">7+</option>
+            <option value="7.5">7.5+</option>
+            <option value="8">8+</option>
+          </select>
+        </label>
+        <label class="check"><input id="hideWatched" type="checkbox" /> Hide watched</label>
+        <div id="slider" class="slider" hidden>
+          <div class="slider-ends"><span>My taste</span><span>Ratings</span></div>
+          <input id="ratingsWeight" type="range" min="0" max="100" step="5" aria-label="Balance between my taste and public ratings" />
+        </div>
+        <p class="muted small">Ratings fill in as titles scroll into view. Until then a title shows TMDB's viewer rating.</p>
+      </aside>
+
+      <main>
+        <div id="summary" class="muted"></div>
+        <div id="list" class="grid"></div>
+        <button id="more" class="btn wide" type="button" hidden>Show more</button>
+      </main>
+    </div>
+
+    <div id="detail-backdrop" class="backdrop" hidden></div>
+    <section id="detail" class="detail" role="dialog" aria-modal="true" aria-label="Title details" hidden></section>
+
+    <footer class="credits">
+      <img src="../icons/tmdb.svg" alt="TMDB" height="12" />
+      <span>This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. Streaming availability from JustWatch, via TMDB. Scores from IMDb, Rotten Tomatoes and Metacritic via OMDb. Not affiliated with Netflix, IMDb, Rotten Tomatoes, OMDb, TMDB or JustWatch.</span>
+    </footer>
+
+    <script src="lib/core.js"></script>
+    <script src="lib/api.js"></script>
+    <script src="lib/builder.js"></script>
+    <script src="lib/lookups.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
