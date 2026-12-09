@@ -9,6 +9,14 @@
 - **Search** any film or show, on Netflix or not.
 - **More ratings** for Korean, other Asian and Indian titles: links to MyDramaList, Naver, Watcha Pedia, MocTale and Letterboxd, opened only when you click them.
 
+![Comfort watch shows with match scores, and the details panel for Seinfeld with its episode ratings](docs/screenshots/picks-and-details.jpg)
+
+<p>
+  <img src="docs/screenshots/personal-picks.jpg" width="49%" alt="Personal picks for a profile, each saying which watched titles it comes from" />
+  <img src="docs/screenshots/title-details.jpg" width="24%" alt="Details for one show: scores, awards, TMDB tags and every episode's rating" />
+  <img src="docs/screenshots/import-profile.jpg" width="24%" alt="Importing a Netflix profile's watch history in Settings" />
+</p>
+
 Everything runs in your browser. There is no server and no account, and your history, profiles and keys stay on your computer. Couchwise never runs on netflix.com; a "Watch on Netflix" button just opens Netflix's own search. See [PRIVACY.md](PRIVACY.md).
 
 > Couchwise is an independent project, not affiliated with, endorsed by or connected to Netflix, IMDb, Rotten Tomatoes, Metacritic, OMDb, TMDB or JustWatch.
