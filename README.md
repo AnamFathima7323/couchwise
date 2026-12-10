@@ -1,6 +1,12 @@
 # Couchwise
 
-**Ratings and picks for what is streaming in your country.** A Chrome extension that opens its own page, listing every title on the streaming services you have (Netflix, Prime Video, Disney+, Shahid, JioHotstar or any other TMDB lists where you live), with the information you would otherwise look up one title at a time:
+*It's Saturday night. You're on the couch, snacks ready, scrolling through your streaming services. Something looks promising, but is it actually good? So you open another tab. IMDb rating. Rotten Tomatoes. A few reviews. Then the episode ratings, because you need to know if the show starts strong and ends strong, or falls apart in season 3. Is it even worth committing to?*
+
+*Twenty minutes later, you give up and put on the same show you've already finished three times.*
+
+I know that pain. That's exactly why I built Couchwise: a free Chrome extension that puts everything streaming on your services in one place, with the answers already there.
+
+**Ratings and picks for what is streaming in your country.** Couchwise opens its own page, listing every title on the streaming services you have (Netflix, Prime Video, Disney+, Shahid, JioHotstar or any other TMDB lists where you live), with the information you would otherwise look up one title at a time:
 
 - **IMDb and Rotten Tomatoes** scores on every title, plus Metacritic in the details.
 - **Filters**: mood, genre, language, show or film, and minimum rating, with **Clear filters** to reset them in one click. Sort by IMDb rating, Rotten Tomatoes, popularity or newest. Titles with no score are left out of the IMDb and Rotten Tomatoes sorts.

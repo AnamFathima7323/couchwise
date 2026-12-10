@@ -25,7 +25,13 @@ Everything to paste into the Chrome Web Store and Microsoft Edge Add-ons, field 
 **Description** (both stores; Chrome allows 16,000 characters, Edge 250 to 10,000):
 
 ```
-Stop scrolling and checking IMDb in another tab. Couchwise opens its own page with everything streaming on the services you have in your country, Netflix, Prime Video, Disney+, Shahid, JioHotstar or any other, and the information you would otherwise look up one title at a time.
+It's Saturday night. You're on the couch, snacks ready, scrolling through your streaming services. Something looks promising, but is it actually good? So you open another tab. IMDb rating. Rotten Tomatoes. A few reviews. Then the episode ratings, because you need to know if the show starts strong and ends strong, or falls apart in season 3. Is it even worth committing to?
+
+Twenty minutes later, you give up and put on the same show you've already finished three times.
+
+I know that pain. That's exactly why I built Couchwise.
+
+Couchwise puts everything streaming on your services in one place, with the answers already there: IMDb and Rotten Tomatoes scores, episode ratings for every season, filters for your mood, and picks made for your taste. And when you still can't choose, press Surprise me. It's free, it's private, and it works with Netflix, Prime Video, Disney+, Shahid, JioHotstar and whatever else streams where you live.
 
 WHAT YOU GET
 - Your services only: tick the ones you have and only those are downloaded. Each title says where it streams, and a Service filter narrows the list.
