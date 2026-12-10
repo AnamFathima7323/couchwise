@@ -150,5 +150,25 @@
     return lookup({ imdbID });
   }
 
-  root.RLLookups = { lookup, episodes, details, imdbIdFor, scoresFor };
+  /**
+   * Scores already looked up and still cached, for many catalogue keys in two storage reads,
+   * so the page can sort by them from the start: Map key -> {imdb, rt}.
+   */
+  async function cachedScores(keys) {
+    const ids = await A.cacheGetMany(keys.map((k) => "ids:" + k));
+    const imdbOf = new Map();
+    for (const k of keys) if (("ids:" + k) in ids) imdbOf.set(k, ids["ids:" + k]);
+    const found = await A.cacheGetMany([...new Set([...imdbOf.values()].filter(Boolean))].map((id) => "omdb:" + id));
+    const out = new Map();
+    for (const [k, id] of imdbOf) {
+      if (!id) out.set(k, { imdb: null, rt: null });
+      else if ("omdb:" + id in found) {
+        const v = found["omdb:" + id];
+        out.set(k, v && v.found ? { imdb: v.imdb, rt: v.rt } : { imdb: null, rt: null });
+      }
+    }
+    return out;
+  }
+
+  root.RLLookups = { lookup, episodes, details, imdbIdFor, scoresFor, cachedScores };
 })(typeof self !== "undefined" ? self : globalThis);

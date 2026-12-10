@@ -38,6 +38,12 @@
   let catalogue = null; // {pool, byKey, genres, languages, region, at}
   let searchItems = null; // results of a search, or null when browsing
   const scores = new Map(); // key -> {imdb, rt} once looked up
+  // Sort values are remembered until the sort itself changes, so scores that arrive while
+  // scrolling, or a filter switched on and off, never reshuffle titles already on the page.
+  const rankCache = new Map();
+  let rankContext = "";
+  let rankStale = false; // scores arrived after the sort values were worked out: offer "Re-sort"
+  const SCORE_SORTS = ["rating", "rt", "match"];
   const view = { profileId: "", sort: "match", genre: "", lang: "", mood: "", kind: "", minRating: 0, hideWatched: true, ratingsWeight: 25, limit: PAGE };
 
   function indexCatalogue(raw) {
@@ -49,7 +55,7 @@
       kind: i.k.startsWith("tv:") ? "series" : "movie",
       genres: i.g || [],
       langCode: i.l || "",
-      languages: i.l ? [C.languageName(i.l)] : [],
+      languages: [C.languageName(i.l)].filter(Boolean),
       tmdbVote: i.c >= 20 ? i.v : null, // a handful of votes is noise
       popularity: i.p || 0,
       poster: i.i || "",
@@ -77,9 +83,20 @@
     profiles = got.profiles || {};
     for (const p of Object.values(profiles)) p.recIndex = Object.fromEntries((p.recs || []).map((r) => [r.key, r]));
     catalogue = indexCatalogue(got.catalogue);
+    rankContext = ""; // profiles, settings or the catalogue changed: work the sort values out again
+    await preloadScores();
     Object.assign(view, pick(got.appView || {}, ["profileId", "sort", "hideWatched", "ratingsWeight"]));
     if (!profiles[view.profileId]) view.profileId = Object.keys(profiles)[0] || "";
     if (!view.profileId && view.sort === "match") view.sort = "rating";
+  }
+
+  /** Scores looked up on an earlier visit (kept two weeks), so sorting by them works from the start. */
+  async function preloadScores() {
+    try {
+      for (const [k, v] of await L.cachedScores(catalogue.pool.map((i) => i.key))) scores.set(k, v);
+    } catch (_) {
+      // no cached scores; they load as titles scroll into view
+    }
   }
 
   const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
@@ -119,6 +136,7 @@
     try {
       const raw = await B.getCatalogue(settings, (t) => notice(t, "progress"));
       catalogue = indexCatalogue(raw);
+      await preloadScores();
       notice(null);
     } catch (e) {
       if (catalogue.pool.length) notice(["Could not refresh the catalogue (" + e.message + "). Showing the last one.", " ", settingsLink()], "warn");
@@ -167,7 +185,7 @@
           p.name
         )
       );
-    fillSelect($("sort"), [...(prof ? [["match", "Best for " + prof.name]] : []), ["rating", "Rating"], ["rt", "Rotten Tomatoes"], ["popular", "Popular now"], ["newest", "Newest"]], view.sort);
+    fillSelect($("sort"), [...(prof ? [["match", "Best for " + prof.name]] : []), ["rating", "IMDb rating"], ["rt", "Rotten Tomatoes"], ["popular", "Popular now"], ["newest", "Newest"]], view.sort);
     fillSelect($("mood"), [["", "Any mood"], ...Object.keys(C.MOODS).map((m) => [m, m])], view.mood);
     fillSelect($("genre"), [["", "Any genre"], ...catalogue.genres.map((g) => [g, g])], view.genre);
     fillSelect($("lang"), [["", "Any language"], ...catalogue.languages.map((l) => [l, l])], view.lang);
@@ -199,6 +217,10 @@
       if (view.mood && !C.moodMatches(view.mood, it)) continue;
       const r = bestRating(it);
       if (view.minRating && (r == null || r < view.minRating)) continue;
+      // sorting by IMDb or Rotten Tomatoes leaves out titles looked up and found to have no such score
+      const known = scores.get(it.key);
+      if (!searchItems && known && view.sort === "rating" && known.imdb == null) continue;
+      if (!searchItems && known && view.sort === "rt" && known.rt == null) continue;
       if (view.hideWatched && !searchItems && watchedBy(prof, it)) continue;
       // a title the profile has watched gets no match score: the % is a guess for unseen titles
       const seen = watchedBy(prof, it);
@@ -207,18 +229,31 @@
       out.push({ it, r, m, s: m.watched ? -1 : C.rankScore(m.pct / 100, r, m.rec, view.ratingsWeight) });
     }
     if (searchItems) return out; // keep TMDB's relevance order for searches
-    const rt = (x) => {
-      const s = scores.get(x.it.key);
-      return s && s.rt != null ? s.rt : -1;
-    };
-    const sorters = {
-      match: (a, b) => b.s - a.s,
-      rating: (a, b) => (b.r ?? -1) - (a.r ?? -1) || b.it.popularity - a.it.popularity,
-      rt: (a, b) => rt(b) - rt(a) || b.it.popularity - a.it.popularity,
-      popular: (a, b) => b.it.popularity - a.it.popularity,
-      newest: (a, b) => String(b.it.year).localeCompare(String(a.it.year)) || b.it.popularity - a.it.popularity
-    };
-    return out.sort(sorters[view.sort] || sorters.popular);
+    const context = [view.sort, view.profileId, view.ratingsWeight, catalogue.at].join("|");
+    if (context !== rankContext) {
+      rankContext = context;
+      rankCache.clear();
+      rankStale = false;
+    }
+    const valueOf = {
+      match: (x) => x.s,
+      rating: (x) => x.r ?? -1,
+      rt: (x) => {
+        const s = scores.get(x.it.key);
+        return s && s.rt != null ? s.rt : -1; // not looked up yet: after the known ones until the sort changes
+      },
+      popular: (x) => x.it.popularity,
+      newest: (x) => Number(x.it.year) || 0
+    }[view.sort] || ((x) => x.it.popularity);
+    for (const x of out) {
+      let v = rankCache.get(x.it.key);
+      if (v === undefined) {
+        v = valueOf(x);
+        rankCache.set(x.it.key, v);
+      }
+      x.v = v;
+    }
+    return out.sort((a, b) => b.v - a.v || b.it.popularity - a.it.popularity || (a.it.key < b.it.key ? -1 : 1));
   }
 
   function pillsFor(it, m, prof) {
@@ -267,6 +302,26 @@
     const where = catalogue.region ? " on Netflix (" + catalogue.region + ")" : "";
     $("summary").textContent = searchItems ? list.length + " results for “" + $("search").value.trim() + "”" : list.length.toLocaleString() + " titles" + where;
     $("more").hidden = list.length <= shown.length;
+    updateFilterButtons();
+  }
+
+  const filtersOn = () => !!(view.mood || view.genre || view.lang || view.kind || view.minRating);
+
+  function updateFilterButtons() {
+    $("clearFilters").hidden = !filtersOn();
+    $("resort").hidden = !(rankStale && !searchItems && SCORE_SORTS.includes(view.sort));
+  }
+
+  /**
+   * A score came in for a title already placed by a score-based sort: the list may be out of order.
+   * Also counted during a search, since the browse list underneath keeps its places; the button
+   * itself only shows once the search is cleared.
+   */
+  function scoreArrived(key) {
+    if (SCORE_SORTS.includes(view.sort) && rankCache.has(key)) {
+      rankStale = true;
+      updateFilterButtons();
+    }
   }
 
   const filling = new Set();
@@ -277,6 +332,7 @@
     try {
       const r = await L.scoresFor(key);
       scores.set(key, r && r.found ? { imdb: r.imdb, rt: r.rt } : { imdb: null, rt: null });
+      scoreArrived(key);
     } catch (e) {
       if (e && (e.code === "limit" || e.code === "auth") && !warnedLimit) {
         warnedLimit = true;
@@ -332,7 +388,7 @@
             kind: r.media_type === "tv" ? "series" : "movie",
             genres: C.canonicalGenres((r.genre_ids || []).map((id) => gmap[id]).filter(Boolean)),
             langCode: r.original_language || "",
-            languages: r.original_language ? [C.languageName(r.original_language)] : [],
+            languages: [C.languageName(r.original_language)].filter(Boolean),
             tmdbVote: r.vote_count >= 20 ? Math.round(r.vote_average * 10) / 10 : null,
             popularity: r.popularity || 0,
             poster: /^\/[\w.-]+$/.test(r.poster_path || "") ? r.poster_path : "",
@@ -438,9 +494,11 @@
     }
 
     let d = null;
+    let detailsFailed = false;
     try {
       d = await L.details({ key: it.key });
     } catch (e) {
+      detailsFailed = true;
       if (token === detailToken) about.append(errorBox("Details", e));
     }
     if (token !== detailToken) return;
@@ -454,6 +512,7 @@
 
     scoresBox.textContent = "";
     if (!settings.omdbKey) scoresBox.append(el("div", { class: "muted" }, "Add your OMDb key to see IMDb and Rotten Tomatoes scores. ", settingsLink()));
+    else if (detailsFailed) scoresBox.append(el("div", { class: "muted", text: "Scores could not be looked up, because the title's details did not load. Try again in a moment." }));
     else if (!d || !d.imdbID) scoresBox.append(el("div", { class: "muted", text: "No IMDb entry found for this title." }));
     else {
       let s = null;
@@ -464,7 +523,9 @@
       }
       if (token !== detailToken) return;
       if (s && s.found) {
+        const had = scores.get(it.key);
         scores.set(it.key, { imdb: s.imdb, rt: s.rt });
+        if (!had || had.imdb !== s.imdb || had.rt !== s.rt) scoreArrived(it.key); // a score already known moves nothing
         scoresBox.append(
           score("IMDb", s.imdb != null ? s.imdb.toFixed(1) + "/10" : "n/a", s.votes ? C.fmtVotes(s.votes) + " votes" : "", ratingClass(s.imdb), "https://www.imdb.com/title/" + s.imdbID + "/"),
           score("Rotten Tomatoes", s.rt != null ? s.rt + "%" : "n/a", "critics", rtClass(s.rt), "https://www.rottentomatoes.com/search?search=" + encodeURIComponent(it.title)),
@@ -517,6 +578,9 @@
       );
     }
     wrap.append(grid);
+    const all = seasons.flatMap((s) => s.episodes);
+    if (all.filter((x) => x.rating == null).length * 2 > all.length)
+      wrap.append(el("div", { class: "muted small", text: "Most episodes show \"-\" because too few people have rated them on IMDb or TMDB yet." }));
     if (seasons.some((s) => s.episodes.some((x) => x.src === "tmdb")))
       wrap.append(el("div", { class: "muted small", text: "Underlined numbers are TMDB viewer ratings, shown where IMDb has none. TMDB ratings usually run a little lower than IMDb." }));
     const best = seasons
@@ -550,6 +614,17 @@
     onFilter("minRating", "minRating", (t) => parseFloat(t.value) || 0);
     onFilter("hideWatched", "hideWatched", (t) => t.checked);
     onFilter("ratingsWeight", "ratingsWeight", (t) => parseInt(t.value, 10) || 0);
+    $("resort").addEventListener("click", () => {
+      rankContext = ""; // work every sort value out again with the scores loaded so far
+      renderList();
+      $("sort").focus(); // the button hides itself; keep keyboard focus on something visible
+    });
+    $("clearFilters").addEventListener("click", () => {
+      Object.assign(view, { mood: "", genre: "", lang: "", kind: "", minRating: 0, limit: PAGE });
+      renderControls();
+      renderList();
+      $("sort").focus();
+    });
     $("more").addEventListener("click", () => {
       view.limit += PAGE;
       renderList();
@@ -579,7 +654,7 @@
       await loadState();
       renderControls();
       renderList();
-      if (changes.settings) ensureCatalogue().then(() => {
+      if (changes.settings || changes.catalogue) ensureCatalogue().then(() => {
         renderControls();
         renderList();
       });

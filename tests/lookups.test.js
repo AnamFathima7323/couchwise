@@ -126,3 +126,33 @@ test("imdbIdFor and scoresFor validate keys and ids", async () => {
   assert.equal((await L.scoresFor("tv:1")).imdb, 8.7);
   assert.deepEqual(plain(await L.scoresFor("tv:2")), { found: false });
 });
+
+test("cachedScores: only scores still cached; no IMDb id or an OMDb miss count as no score", async () => {
+  const DAY = 86400000;
+  const live = (v) => ({ v, exp: Date.now() + DAY });
+  const { L, fetch } = setup(null, {
+    "c:ids:tv:1": live("tt0000001"), // id and scores cached
+    "c:omdb:tt0000001": live({ found: true, imdbID: "tt0000001", imdb: 8.1, rt: 90 }),
+    "c:ids:tv:2": live(null), // TMDB has no IMDb id for it
+    "c:ids:tv:3": live("tt0000003"), // OMDb did not know it
+    "c:omdb:tt0000003": live({ found: false }),
+    "c:ids:tv:4": live("tt0000004"), // scores expired: look them up again later
+    "c:omdb:tt0000004": { v: { found: true, imdb: 7, rt: 50 }, exp: Date.now() - 1 },
+    "c:ids:tv:5": { v: "tt0000005", exp: Date.now() - 1 }, // id expired
+    "c:omdb:tt0000005": live({ found: true, imdb: 6, rt: 40 }),
+    "c:ids:tv:6": live("tt0000001"), // two keys, one IMDb title
+    "c:ids:tv:7": live("tt0000007"), // id cached, scores never looked up
+    "c:ids:tv:8": live("tt0000008"), // found, but no RT score
+    "c:omdb:tt0000008": live({ found: true, imdbID: "tt0000008", imdb: 5.5, rt: null })
+  });
+  const got = await L.cachedScores(["tv:1", "tv:2", "tv:3", "tv:4", "tv:5", "tv:6", "tv:7", "tv:8", "tv:9"]);
+  assert.deepEqual(plain(Object.fromEntries(got)), {
+    "tv:1": { imdb: 8.1, rt: 90 },
+    "tv:2": { imdb: null, rt: null },
+    "tv:3": { imdb: null, rt: null },
+    "tv:6": { imdb: 8.1, rt: 90 },
+    "tv:8": { imdb: 5.5, rt: null }
+  });
+  assert.equal(fetch.calls.length, 0, "reads the cache only");
+  assert.equal((await L.cachedScores([])).size, 0);
+});

@@ -20,6 +20,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 sys
 a { color: var(--accent-2); }
 .muted { color: var(--muted); }
 .small { font-size: 12.5px; }
+.linkbtn { justify-self: start; background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-size: 12.5px; text-decoration: underline; cursor: pointer; }
 [hidden] { display: none !important; }
 
 .top { position: sticky; top: 0; z-index: 5; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 12px 20px; background: rgba(18, 18, 23, 0.95); border-bottom: 1px solid var(--line); backdrop-filter: blur(6px); }

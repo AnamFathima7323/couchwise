@@ -51,6 +51,18 @@
     await chrome.storage.local.set({ [CACHE_PREFIX + key]: { v: value, exp: ttlMs ? Date.now() + ttlMs : 0 } });
   }
 
+  /** Many cache entries in one storage read: {key: value} for the ones present and not expired. */
+  async function cacheGetMany(keys) {
+    const got = keys.length ? await chrome.storage.local.get(keys.map((k) => CACHE_PREFIX + k)) : {};
+    const now = Date.now();
+    const out = {};
+    for (const k of keys) {
+      const hit = got[CACHE_PREFIX + k];
+      if (hit && !(hit.exp && hit.exp < now)) out[k] = hit.v;
+    }
+    return out;
+  }
+
   /** Removes expired cache entries. Returns how many were removed. */
   async function pruneCache() {
     const all = await chrome.storage.local.get(null);
@@ -197,6 +209,7 @@
 
   root.RLApi = {
     DEFAULT_SETTINGS,
+    cacheGetMany,
     getSettings,
     saveSettings,
     guessRegion,

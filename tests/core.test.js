@@ -196,6 +196,8 @@ test("moods, helpers", () => {
   const taste = { genres: { Drama: 1 }, languages: { Korean: 1 }, kinds: { series: 1 }, moods: { Emotional: 1 } };
   const base = { genres: ["Drama"], languages: ["Korean"], kind: "series" };
   assert.ok(C.affinity(taste, { ...base, moods: ["Emotional"] }) > C.affinity(taste, { ...base, moods: ["Tense and gripping"] }));
+  assert.equal(C.languageName("xx"), ""); // TMDB's "no language"
+  assert.equal(C.languageName("ko"), "Korean");
   assert.ok(C.isImdbId("tt0111161"));
   assert.ok(!C.isImdbId("tt1"));
   assert.ok(!C.isImdbId("javascript:alert(1)"));

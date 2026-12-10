@@ -84,3 +84,9 @@ test("no em-dashes and nothing that looks like a real key", () => {
     assert.ok(!/eyJ[A-Za-z0-9_-]{30,}\.[A-Za-z0-9_-]+/.test(s), rel + " has a token");
   }
 });
+
+test("store limits: the Chrome Web Store rejects a longer name or summary", () => {
+  assert.ok(manifest.name.length <= 75, "name is at most 75 characters");
+  assert.ok(manifest.short_name.length <= 12, "short_name is at most 12 characters");
+  assert.ok(manifest.description.length <= 132, "description is at most 132 characters, it is " + manifest.description.length);
+});

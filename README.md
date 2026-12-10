@@ -3,7 +3,8 @@
 **Ratings and picks for what is on Netflix in your country.** A Chrome extension that opens its own page, listing every title streaming on Netflix where you live, with the information you would otherwise look up one title at a time:
 
 - **IMDb and Rotten Tomatoes** scores on every title, plus Metacritic in the details.
-- **Filters**: mood, genre, language, show or film, and minimum rating. Sort by rating, Rotten Tomatoes, popularity or newest.
+- **Filters**: mood, genre, language, show or film, and minimum rating, with **Clear filters** to reset them in one click. Sort by IMDb rating, Rotten Tomatoes, popularity or newest. Titles with no score are left out of the IMDb and Rotten Tomatoes sorts.
+- **A list that stays still**: cards keep their place while scores load. When new scores have arrived, a **Re-sort** link puts the list in order with them.
 - **Personal picks for each profile**: import a Netflix profile's viewing history, and Couchwise ranks titles by how well they fit that profile, saying why ("because you watched X and Y"). A slider moves the ranking between your own taste and public ratings.
 - **Episode ratings**: every episode of every season in one grid, with season averages and the best episode.
 - **Search** any film or show, on Netflix or not.
@@ -105,7 +106,7 @@ TMDB's terms allow keeping its data for at most six months, so Couchwise rebuild
 
 ## Development
 
-No build step and no dependencies. Plain JavaScript for Chrome's Manifest V3.
+No build step and no runtime dependencies. Plain JavaScript for Chrome's Manifest V3. The only development dependency is jsdom, for the page tests.
 
 ```
 extension/
@@ -120,11 +121,15 @@ extension/
       lookups.js        scores, episode ratings and details, with caching
       builder.js        Netflix catalogue and profile building
 tests/                  node:test suites, with fake chrome.storage and fetch
+  page/                 the real pages in jsdom against a fake TMDB and OMDb: every feature,
+                        and the filters checked against an independent oracle
 scripts/make_icons.py   draws the icons without any image library
 ```
 
 ```bash
+npm ci            # installs jsdom for the page tests
 npm test          # runs every test (Node 20 or newer)
+npm run sweep     # every filter in every combination, with and without profiles (slow)
 npm run check     # syntax check of every script
 npm run package   # zips the extension folder into couchwise.zip
 ```

@@ -83,7 +83,8 @@
   let languageNames = null;
   /** "ko" -> "Korean". Falls back to the code when the runtime has no name for it. */
   function languageName(code) {
-    if (!code) return "";
+    // TMDB's "xx" means "no spoken language" (silent films, music, nature footage): not a language to list
+    if (!code || code === "xx") return "";
     if (code === "cn") return "Cantonese"; // TMDB uses "cn" for Cantonese
     try {
       if (!languageNames) languageNames = new Intl.DisplayNames(["en"], { type: "language" });

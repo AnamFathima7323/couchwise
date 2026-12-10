@@ -17,3 +17,9 @@ node_modules/
 .vscode/
 .idea/
 __pycache__/
+
+# test sweep logs and review notes (kept on this computer)
+.review/
+
+# Store upload zip (rebuilt from the release)
+store/*.zip

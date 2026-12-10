@@ -1,6 +1,6 @@
 {
   "name": "couchwise",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Chrome extension: what is on Netflix in your country, with IMDb and Rotten Tomatoes scores, episode ratings and personal picks.",
   "license": "MIT",
@@ -11,6 +11,10 @@
     "test": "node --test",
     "check": "node --check extension/src/background.js && node --check extension/src/app.js && node --check extension/src/options.js && for f in extension/src/lib/*.js; do node --check \"$f\" || exit 1; done",
     "package": "cd extension && zip -r -X ../couchwise.zip . -x '.*'",
-    "icons": "python3 scripts/make_icons.py"
+    "icons": "python3 scripts/make_icons.py",
+    "sweep": "COUCHWISE_SWEEP=full node --test tests/page/filters.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0"
   }
 }

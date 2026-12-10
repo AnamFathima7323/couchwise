@@ -278,7 +278,7 @@
       items.map(async (it) => {
         try {
           const m = await matchTitle(it, byTitle, available, gmap, settings);
-          if (m) Object.assign(it, { key: m.key, genres: m.genres, languages: m.language ? [C.languageName(m.language)] : [], kind: it.kind || (m.key.startsWith("tv:") ? "series" : "movie") });
+          if (m) Object.assign(it, { key: m.key, genres: m.genres, languages: [C.languageName(m.language)].filter(Boolean), kind: it.kind || (m.key.startsWith("tv:") ? "series" : "movie") });
           else unmatched.push(it.title);
         } catch (e) {
           if (e && e.code === "auth") throw e;
