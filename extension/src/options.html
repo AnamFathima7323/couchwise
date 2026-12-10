@@ -13,7 +13,7 @@
         <img src="../icons/icon-48.png" alt="" width="40" height="40" />
         <div>
           <h1>Couchwise</h1>
-          <p class="muted">Ratings and picks for what is on Netflix in your country. Set it up once in three steps.</p>
+          <p class="muted">Ratings and picks for what is streaming on your services in your country. Set it up once in three steps.</p>
         </div>
         <a class="open-app" href="app.html">Open Couchwise</a>
       </header>
@@ -27,7 +27,7 @@
         <h2 id="keys-h"><span class="step">1</span> Your two free keys</h2>
         <p class="muted">Couchwise looks titles up on two free services. Each person uses their own key, which stays in this browser.</p>
         <form id="keys-form">
-          <label for="tmdb">TMDB key <span class="muted">(what is on Netflix, posters, search, personal picks)</span></label>
+          <label for="tmdb">TMDB key <span class="muted">(what is streaming, posters, search, personal picks)</span></label>
           <ol class="how">
             <li>Create a free account at <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener noreferrer">themoviedb.org/signup</a> and click the link in the confirmation email.</li>
             <li>Open <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">Settings, API</a> and click <b>+ Create</b>.</li>
@@ -53,10 +53,17 @@
           </div>
           <p class="hint">The free OMDb key allows 1,000 lookups a day. Scores are kept for two weeks, and Couchwise stops just under the daily limit.</p>
 
-          <label for="region">Your Netflix country</label>
+          <label for="region">Your country</label>
           <div class="row">
             <select id="region"></select>
           </div>
+
+          <fieldset class="services">
+            <legend>Your streaming services</legend>
+            <p class="hint" id="services-hint">Tick the services you have. Couchwise downloads only what streams on those, and you can change them any time.</p>
+            <div id="services" class="service-grid"></div>
+            <button type="button" class="quiet" id="services-more" hidden>Show all services</button>
+          </fieldset>
 
           <div class="actions">
             <button type="submit">Save and test</button>
@@ -93,7 +100,7 @@
         <h2 id="data-h">Data</h2>
         <p id="usage" class="muted"></p>
         <div class="actions">
-          <button type="button" id="refresh-catalogue">Refresh Netflix catalogue</button>
+          <button type="button" id="refresh-catalogue">Refresh catalogue</button>
           <button type="button" id="clear-cache" class="quiet">Clear cached scores</button>
           <button type="button" id="wipe" class="danger">Delete all Couchwise data</button>
         </div>

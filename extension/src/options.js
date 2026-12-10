@@ -1,4 +1,4 @@
-/* Settings page: keys, region, profiles (import from Netflix's viewing-history file, rebuild, delete) and data. */
+/* Settings page: keys, region, streaming services, profiles (import from Netflix's viewing-history file, rebuild, delete) and data. */
 (() => {
   "use strict";
   const C = self.RLCore;
@@ -59,6 +59,62 @@
     for (const [code, name] of regions) sel.append(el("option", { value: code, selected: code === current }, name));
   }
 
+  // ---------- streaming services ----------
+
+  const SERVICES_SHOWN = 12; // the rest behind "Show all"
+  let serviceToken = 0;
+
+  const tickedServices = () => [...document.querySelectorAll("#services input:checked")].map((x) => Number(x.value));
+
+  /**
+   * Ticks for the services TMDB lists in the chosen country. chosen: ids to tick (the saved
+   * ones, or what is ticked now when the country changes).
+   */
+  async function renderServices(settings, chosen) {
+    const token = ++serviceToken;
+    const box = $("services");
+    const more = $("services-more");
+    const region = $("region").value || settings.region || A.guessRegion();
+    const want = new Set(chosen || B.servicesOf(settings));
+    const { catalogue } = await chrome.storage.local.get("catalogue");
+    const known = (catalogue && catalogue.names) || {};
+    let list = null;
+    let problem = "";
+    if (settings.tmdbKey) {
+      try {
+        list = await B.serviceList(settings, region);
+      } catch (e) {
+        problem = "Could not load the services in your country (" + e.message + ").";
+      }
+    } else problem = "Save your TMDB key to see every service in your country.";
+    if (token !== serviceToken) return;
+    if (!list || !list.length) {
+      // without TMDB's list, still show what is chosen, so saving keeps it
+      list = [...want].map((id) => ({ id, name: known[id] || (id === B.NETFLIX ? "Netflix" : "Service " + id) }));
+      if (!problem) problem = "TMDB lists no streaming services for this country.";
+    }
+    const ids = new Set(list.map((s) => s.id));
+    // a service ticked for another country that this one does not have is left out
+    let ticks = [...want].filter((id) => ids.has(id));
+    if (!ticks.length) ticks = ids.has(B.NETFLIX) ? [B.NETFLIX] : [list[0].id];
+    box.textContent = "";
+    const why = { store: "rent or buy", free: "free channel", copy: "same titles as the main plan", small: "few titles here" };
+    let shown = 0;
+    list.forEach((s) => {
+      const on = ticks.includes(s.id);
+      // stores, free channels, plan copies and tiny services go under "Show all", unless ticked
+      const tucked = !!s.hidden || shown >= SERVICES_SHOWN;
+      if (!tucked) shown++;
+      box.append(
+        el("label", { class: "check", hidden: tucked && !on }, el("input", { type: "checkbox", value: s.id, checked: on }), s.name, s.hidden ? el("span", { class: "muted small", text: " (" + why[s.hidden] + ")" }) : null)
+      );
+    });
+    const hiddenCount = box.querySelectorAll("label[hidden]").length;
+    more.hidden = !hiddenCount;
+    more.textContent = "Show all " + list.length + " services";
+    $("services-hint").textContent = problem || "Tick the services you have. Couchwise downloads only what streams on those, and you can change them any time.";
+  }
+
   /** Tests both keys; returns {problems: [text], tmdbOk}. */
   async function testKeys(settings) {
     const problems = [];
@@ -88,19 +144,30 @@
     e.preventDefault();
     if (busy) return;
     const status = $("keys-status");
-    const patch = { omdbKey: $("omdb").value.trim(), tmdbKey: $("tmdb").value.trim(), region: $("region").value || A.guessRegion() };
+    const services = tickedServices();
+    if (!services.length) return setStatus(status, "Tick at least one streaming service.", "error");
+    const patch = { omdbKey: $("omdb").value.trim(), tmdbKey: $("tmdb").value.trim(), region: $("region").value || A.guessRegion(), services };
     const before = await A.getSettings();
-    const settings = await A.saveSettings(patch);
+    let settings = await A.saveSettings(patch);
     setStatus(status, "Testing...", "");
     const { problems, tmdbOk } = await testKeys(settings);
     setStatus(status, problems.length ? problems.join(". ") + "." : "Both keys work.", problems.length ? "error" : "ok");
     // Building the catalogue and profiles needs only TMDB, so an OMDb problem does not stop it.
     if (!tmdbOk) return;
-    const { catalogue } = await chrome.storage.local.get("catalogue");
-    const regionChanged = !catalogue || catalogue.region !== settings.region;
-    if (regionChanged) {
-      await runTask("Loading the Netflix catalogue for " + $("region").selectedOptions[0].textContent, async (say) => {
-        await B.refreshCatalogue(settings, say);
+    // the list of services needs the TMDB key, so a first save fills it in
+    if (!before.tmdbKey || before.region !== settings.region) await renderServices(settings);
+    // keep only services the country has (the list may have just loaded)
+    const shown = tickedServices();
+    if (shown.length && B.servicesOf({ services: shown }).join() !== B.servicesOf(settings).join()) settings = await A.saveSettings({ services: shown });
+    const catalogue = B.upgradeCatalogue((await chrome.storage.local.get("catalogue")).catalogue);
+    // compared with the settings saved before, too: an open Couchwise page may already have
+    // updated the catalogue for the new services, and the profiles still need rebuilding
+    const servicesChanged = B.servicesOf(before).join() !== B.servicesOf(settings).join();
+    const changed = servicesChanged || before.region !== settings.region || !catalogue || catalogue.region !== settings.region || !B.isFresh(catalogue, catalogue.region, B.servicesOf(settings));
+    if (changed) {
+      await runTask("Loading what streams on your services in " + $("region").selectedOptions[0].textContent, async (say) => {
+        // only newly ticked services download; the rest is kept
+        await B.getCatalogue(settings, say);
         await rebuildAll(settings, say);
       });
     }
@@ -268,7 +335,8 @@
     const { omdbBudget, catalogue } = await chrome.storage.local.get(["omdbBudget", "catalogue"]);
     const today = new Date().toISOString().slice(0, 10);
     const used = omdbBudget && omdbBudget.day === today ? omdbBudget.used : 0;
-    const cat = catalogue ? `Netflix catalogue: ${catalogue.items.length.toLocaleString()} titles for ${catalogue.region}, loaded ${new Date(catalogue.at).toLocaleDateString()}.` : "Netflix catalogue: not loaded yet.";
+    const names = catalogue && catalogue.names ? Object.values(catalogue.names).join(", ") : "Netflix";
+    const cat = catalogue ? `Catalogue: ${catalogue.items.length.toLocaleString()} titles on ${names} in ${catalogue.region}, loaded ${new Date(catalogue.at).toLocaleDateString()}.` : "Catalogue: not loaded yet.";
     $("usage").textContent = `OMDb lookups today: ${used} of ${settings.omdbDailyLimit}. ${cat}`;
   }
 
@@ -278,6 +346,12 @@
     $("omdb").value = settings.omdbKey;
     $("tmdb").value = settings.tmdbKey;
     fillRegions(settings);
+    renderServices(settings);
+    $("region").addEventListener("change", async () => renderServices(await A.getSettings(), tickedServices()));
+    $("services-more").addEventListener("click", () => {
+      for (const l of $("services").querySelectorAll("label[hidden]")) l.hidden = false;
+      $("services-more").hidden = true;
+    });
 
     document.querySelectorAll("[data-reveal]").forEach((b) =>
       b.addEventListener("click", () => {
@@ -296,7 +370,7 @@
     $("refresh-catalogue").addEventListener("click", async () => {
       const s = await A.getSettings();
       if (!s.tmdbKey) return setStatus($("data-status"), "Add your TMDB key first.", "error");
-      await runTask("Refreshing the Netflix catalogue", async (say) => {
+      await runTask("Refreshing the catalogue", async (say) => {
         await B.refreshCatalogue(s, say);
         await rebuildAll(s, say);
       });

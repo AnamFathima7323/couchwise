@@ -1,5 +1,5 @@
 /*
- * Builds the Netflix catalogue for a region and turns an imported viewing history into a
+ * Builds the catalogue of what streams on the chosen services in a region and turns an imported viewing history into a
  * taste profile with personal picks. Runs on the settings page, which stays open while
  * it works (a background worker could be stopped half way).
  */
@@ -9,7 +9,8 @@
   const C = root.RLCore;
   const A = root.RLApi;
   const CATALOGUE_TTL = 3 * C.DAY_MS;
-  const NETFLIX_PROVIDER = 8; // TMDB's id for Netflix
+  const NETFLIX = 8; // TMDB's id for Netflix
+  const DEFAULT_SERVICES = [NETFLIX];
   const MAX_PAGES = 500; // TMDB serves at most 500 pages per query
   const SOURCES = 40; // favourites used to find recommendations
   const PICKS = 150;
@@ -18,7 +19,7 @@
   // titles (on one test it lost 8 of 3,172 shows). Release-date order is stable; each
   // title still keeps its popularity for sorting on the page.
   const STABLE_ORDER = { tv: "first_air_date.desc", movie: "primary_release_date.desc" };
-  const CATALOGUE_VERSION = 2; // 2: items carry moods
+  const CATALOGUE_VERSION = 3; // 2: items carry moods; 3: items carry the services they stream on (item.s)
 
   const noop = () => {};
 
@@ -53,48 +54,167 @@
     return fn();
   }
 
-  /** Everything streaming on Netflix (subscription) in the region, from TMDB. */
-  function refreshCatalogue(settings, onProgress) {
-    return withCatalogueLock(() => downloadCatalogue(settings, onProgress));
+  /** The streaming services (TMDB provider ids) the user chose, sorted; Netflix if none. */
+  function servicesOf(settings) {
+    const ids = settings && Array.isArray(settings.services) ? settings.services.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
+    return ids.length ? [...new Set(ids)].sort((a, b) => a - b) : DEFAULT_SERVICES.slice();
   }
 
-  async function downloadCatalogue(settings, onProgress) {
+  const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]);
+
+  // Services that would add little or nothing to a list of subscription titles. TMDB's ids
+  // are the same in every country. They are not removed, only listed under "Show all".
+  const STORES = new Set([2, 3, 7, 10, 20, 35, 68, 130, 192, 2784]); // Apple TV Store, Google Play Movies, Fandango at Home, Amazon Video, maxdome Store, Rakuten TV, Microsoft Store, Sky Store, YouTube, JustWatch TV Store
+  const FREE_CHANNELS = new Set([235, 332, 638, 2285, 2785, 2791]); // YouTube Free, Fandango at Home Free, Public Domain Movies, JustWatch TV Free / Plus / Beta
+  const PLAN_COPIES = new Set([175]); // Netflix Kids: the main plan has the same titles
+  const MIN_TITLES = 50; // fewer subscription titles than this in the country: too small to list first
+  const COUNTED = 40; // only the first services in TMDB's order are counted (two requests each)
+
+  /** Why a service is listed under "Show all": "store", "free", "copy", "small", or "" if it is not. */
+  function serviceHidden(s) {
+    if (STORES.has(s.id) || /\bstore\b/i.test(s.name)) return "store";
+    if (FREE_CHANNELS.has(s.id)) return "free";
+    if (PLAN_COPIES.has(s.id) || /\bwith ads$/i.test(s.name)) return "copy";
+    if (Number.isFinite(s.count) && s.count < MIN_TITLES) return "small";
+    return "";
+  }
+
+  /** TMDB's streaming services for a region, in its order there: [{id, name, logo}]. Kept a week. */
+  async function serviceNames(settings, region) {
+    const key = "providers:" + region;
+    const cached = await A.cacheGet(key);
+    if (cached && cached.length) return cached;
+    const [tv, mv] = await Promise.all(["tv", "movie"].map((type) => A.tmdb("/watch/providers/" + type, { watch_region: region }, settings)));
+    const byId = new Map();
+    for (const p of [...((tv && tv.results) || []), ...((mv && mv.results) || [])]) {
+      if (!p || !Number.isInteger(p.provider_id) || !p.provider_name) continue;
+      const pr = p.display_priorities && Number.isFinite(p.display_priorities[region]) ? p.display_priorities[region] : Number.isFinite(p.display_priority) ? p.display_priority : 999;
+      const old = byId.get(p.provider_id);
+      if (!old || pr < old.priority) byId.set(p.provider_id, { id: p.provider_id, name: String(p.provider_name).slice(0, 60), priority: pr, logo: /^\/[\w.-]+$/.test(p.logo_path || "") ? p.logo_path : "" });
+    }
+    const list = [...byId.values()].sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name)).map(({ id, name, logo }) => ({ id, name, logo }));
+    if (list.length) await A.cacheSet(key, list, 7 * C.DAY_MS); // an empty answer is asked again next time
+    return list;
+  }
+
+  /**
+   * The services for the settings page: [{id, name, logo, count, hidden}], the useful ones
+   * first in TMDB's order for the region, then the hidden ones. count is the number of
+   * subscription titles, for the first services only. Kept a week.
+   */
+  async function serviceList(settings, region) {
+    const key = "services:" + region;
+    const cached = await A.cacheGet(key);
+    if (cached && cached.length) return cached;
+    const list = (await serviceNames(settings, region)).map((s) => ({ ...s }));
+    // count the subscription titles of the first services that are not hidden already
+    await Promise.all(
+      list
+        .filter((s) => !serviceHidden(s))
+        .slice(0, COUNTED)
+        .map(async (s) => {
+          try {
+            const got = await Promise.all(
+              ["tv", "movie"].map((type) => A.tmdb("/discover/" + type, { watch_region: region, with_watch_providers: s.id, with_watch_monetization_types: "flatrate", page: 1 }, settings))
+            );
+            if (got.every((d) => d && Number.isFinite(d.total_results))) s.count = got[0].total_results + got[1].total_results;
+          } catch (_) {
+            // not counted: it stays in the list as it is
+          }
+        })
+    );
+    for (const s of list) s.hidden = serviceHidden(s);
+    const out = [...list.filter((s) => !s.hidden), ...list.filter((s) => s.hidden)];
+    if (out.length) await A.cacheSet(key, out, 7 * C.DAY_MS);
+    return out;
+  }
+
+  /** A catalogue stored before services existed was Netflix only: mark it so, instead of downloading it again. */
+  function upgradeCatalogue(raw) {
+    if (!raw || raw.v !== 2 || !Array.isArray(raw.items)) return raw;
+    return { ...raw, v: CATALOGUE_VERSION, services: [NETFLIX], names: { [NETFLIX]: "Netflix" }, items: raw.items.map((i) => ({ ...i, s: [NETFLIX] })) };
+  }
+
+  /** Everything streaming (subscription) on the chosen services in the region, from TMDB, downloaded afresh. */
+  function refreshCatalogue(settings, onProgress) {
+    return withCatalogueLock(() => downloadCatalogue(settings, onProgress, null));
+  }
+
+  /**
+   * Downloads the catalogue. With base (a fresh catalogue for the same region), services
+   * already in it are kept as they are: only newly ticked services are downloaded, and
+   * unticked ones are dropped.
+   */
+  async function downloadCatalogue(settings, onProgress, base) {
     const progress = onProgress || noop;
     const region = settings.region || A.guessRegion();
-    const gmap = await genreNames(settings);
-    const items = new Map();
-    for (const type of ["tv", "movie"]) {
-      const query = (page) =>
-        A.tmdb(
-          "/discover/" + type,
-          { watch_region: region, with_watch_providers: NETFLIX_PROVIDER, with_watch_monetization_types: "flatrate", sort_by: STABLE_ORDER[type], page },
-          settings
-        );
-      const first = await query(1);
-      if (!first) continue;
-      const pages = Math.min(first.total_pages || 1, MAX_PAGES);
-      for (const r of first.results || []) items.set(type + ":" + r.id, compactItem(type, r, gmap));
-      let done = 1;
-      const rest = [];
-      for (let p = 2; p <= pages; p++)
-        rest.push(
-          query(p).then((d) => {
-            for (const r of (d && d.results) || []) items.set(type + ":" + r.id, compactItem(type, r, gmap));
-            done++;
-            progress(`Reading the Netflix ${region} catalogue: ${type === "tv" ? "shows" : "films"} page ${done} of ${pages}`);
-          })
-        );
-      await Promise.all(rest);
+    const services = servicesOf(settings);
+    const keep = base ? services.filter((s) => base.services.includes(s)) : [];
+    const add = services.filter((s) => !keep.includes(s));
+    const names = {};
+    for (const id of services) names[id] = (base && base.names && base.names[id]) || "";
+    if (services.some((id) => !names[id])) {
+      let list = [];
+      try {
+        list = await serviceNames(settings, region);
+      } catch (_) {
+        // names only; the titles still download
+      }
+      for (const id of services) names[id] = names[id] || (list.find((p) => p.id === id) || {}).name || (id === NETFLIX ? "Netflix" : "Service " + id);
     }
-    await addMoods(items, region, settings, progress);
-    const catalogue = { v: CATALOGUE_VERSION, region, at: Date.now(), items: [...items.values()] };
+    const items = new Map();
+    if (base)
+      for (const it of base.items) {
+        const s = (it.s || []).filter((x) => keep.includes(x));
+        if (s.length) items.set(it.k, { ...it, s });
+      }
+    const fresh = new Set(); // titles first seen in this download: they need moods
+    const gmap = add.length ? await genreNames(settings) : {};
+    const found = (type, r, id) => {
+      const k = type + ":" + r.id;
+      const cur = items.get(k);
+      if (cur) {
+        if (!cur.s.includes(id)) cur.s.push(id);
+        return;
+      }
+      const it = compactItem(type, r, gmap);
+      it.s = [id];
+      items.set(k, it);
+      fresh.add(k);
+    };
+    for (const id of add)
+      for (const type of ["tv", "movie"]) {
+        const query = (page) =>
+          A.tmdb("/discover/" + type, { watch_region: region, with_watch_providers: id, with_watch_monetization_types: "flatrate", sort_by: STABLE_ORDER[type], page }, settings);
+        const first = await query(1);
+        if (!first) continue;
+        const pages = Math.min(first.total_pages || 1, MAX_PAGES);
+        for (const r of first.results || []) found(type, r, id);
+        let done = 1;
+        const rest = [];
+        for (let p = 2; p <= pages; p++)
+          rest.push(
+            query(p).then((d) => {
+              for (const r of (d && d.results) || []) found(type, r, id);
+              done++;
+              progress(`Reading ${names[id]} (${region}): ${type === "tv" ? "shows" : "films"} page ${done} of ${pages}`);
+            })
+          );
+        await Promise.all(rest);
+      }
+    for (const it of items.values()) it.s.sort((a, b) => a - b);
+    if (fresh.size) await addMoods(items, fresh, region, add, settings, progress);
+    const catalogue = { v: CATALOGUE_VERSION, region, services, names, at: base ? base.at : Date.now(), items: [...items.values()] };
     await chrome.storage.local.set({ catalogue });
     return catalogue;
   }
 
-  /** Marks each catalogue item with the moods TMDB's keyword and genre searches put it in (item.m: mood indexes). */
-  async function addMoods(items, region, settings, progress) {
-    for (const it of items.values()) it.m = [];
+  /**
+   * Marks the new titles with the moods TMDB's keyword and genre searches put them in
+   * (item.m: mood indexes). One search per mood covers all the new services at once.
+   */
+  async function addMoods(items, fresh, region, services, settings, progress) {
+    for (const k of fresh) items.get(k).m = [];
     const queries = C.moodQueries();
     let done = 0;
     await Promise.all(
@@ -103,35 +223,53 @@
         for (let page = 1; page <= MOOD_PAGES; page++) {
           const d = await A.tmdb(
             "/discover/" + q.type,
-            { watch_region: region, with_watch_providers: NETFLIX_PROVIDER, with_watch_monetization_types: "flatrate", sort_by: STABLE_ORDER[q.type], page, ...q.params },
+            { watch_region: region, with_watch_providers: services.join("|"), with_watch_monetization_types: "flatrate", sort_by: STABLE_ORDER[q.type], page, ...q.params },
             settings
           );
           for (const r of (d && d.results) || []) found.add(q.type + ":" + r.id);
           if (!d || page >= (d.total_pages || 1)) break;
         }
         for (const k of found) {
-          const it = items.get(k);
+          const it = fresh.has(k) && items.get(k);
           if (it && !it.m.includes(q.mood)) it.m.push(q.mood);
         }
         done++;
         progress(`Sorting titles by mood: ${done} of ${queries.length}`);
       })
     );
-    for (const it of items.values()) it.m.sort((a, b) => a - b);
+    for (const k of fresh) items.get(k).m.sort((a, b) => a - b);
   }
 
-  /** The stored catalogue if it is fresh for the region, else a new download. Waits for a download already running. */
+  /**
+   * The stored catalogue if it is fresh for the region and services, else a download (only
+   * the newly ticked services, when the rest is still fresh). Waits for a download already running.
+   */
   function getCatalogue(settings, onProgress, force) {
     return withCatalogueLock(async () => {
-      const { catalogue } = await chrome.storage.local.get("catalogue");
+      let { catalogue } = await chrome.storage.local.get("catalogue");
+      const upgraded = upgradeCatalogue(catalogue);
+      if (upgraded !== catalogue) {
+        catalogue = upgraded;
+        await chrome.storage.local.set({ catalogue });
+      }
       const region = settings.region || A.guessRegion();
-      if (!force && isFresh(catalogue, region)) return catalogue;
-      return downloadCatalogue(settings, onProgress);
+      const services = servicesOf(settings);
+      if (!force && isFresh(catalogue, region, services)) return catalogue;
+      const base = !force && isFresh(catalogue, region, catalogue && catalogue.services) ? catalogue : null;
+      return downloadCatalogue(settings, onProgress, base);
     });
   }
 
-  function isFresh(catalogue, region) {
-    return !!(catalogue && catalogue.v === CATALOGUE_VERSION && catalogue.region === region && Date.now() - catalogue.at < CATALOGUE_TTL);
+  /** Fresh: current format, same region and services, under three days old. services may be omitted to skip that check. */
+  function isFresh(catalogue, region, services) {
+    return !!(
+      catalogue &&
+      catalogue.v === CATALOGUE_VERSION &&
+      catalogue.region === region &&
+      Array.isArray(catalogue.services) &&
+      (!services || sameList(catalogue.services, services)) &&
+      Date.now() - catalogue.at < CATALOGUE_TTL
+    );
   }
 
   function indexCatalogue(catalogue) {
@@ -147,9 +285,9 @@
   }
 
   /**
-   * Finds the TMDB record for a history title. Titles still on Netflix are matched from the
+   * Finds the TMDB record for a history title. Titles in the catalogue are matched from the
    * catalogue directly; others are searched, preferring exact titles, the right kind
-   * (show or film) and titles Netflix carries.
+   * (show or film) and titles on the chosen services.
    */
   async function matchTitle(item, byTitle, available, gmap, settings) {
     const want = item.kind === "series" ? "tv" : item.kind === "movie" ? "movie" : "";
@@ -191,7 +329,7 @@
   }
 
   /**
-   * Moods of the titles a profile watched: from the catalogue for titles still on Netflix,
+   * Moods of the titles a profile watched: from the catalogue for titles still on the chosen services,
    * and from TMDB's keywords for the most-watched others (one cached request each).
    */
   async function addFavouriteMoods(matched, catalogue, settings, progress) {
@@ -252,7 +390,7 @@
   async function buildProfile(raw, settings, onProgress) {
     const progress = onProgress || noop;
     if (!raw || !raw.name) throw new Error("The profile needs a name");
-    progress("Checking what is on Netflix in your region...");
+    progress("Checking what is streaming in your region...");
     const catalogue = await getCatalogue(settings, progress);
     const byTitle = indexCatalogue(catalogue);
     const available = new Set(catalogue.items.map((i) => i.k));
@@ -400,5 +538,5 @@
       .map((k) => ({ id: k.slice(8), ...all[k] }));
   }
 
-  root.RLBuilder = { refreshCatalogue, getCatalogue, isFresh, buildProfile, deleteProfile, expireProfiles, staleProfiles, orphanHistories, slug, PROFILE_REFRESH, PROFILE_MAX_AGE };
+  root.RLBuilder = { refreshCatalogue, getCatalogue, isFresh, servicesOf, serviceList, serviceHidden, upgradeCatalogue, NETFLIX, DEFAULT_SERVICES, buildProfile, deleteProfile, expireProfiles, staleProfiles, orphanHistories, slug, PROFILE_REFRESH, PROFILE_MAX_AGE };
 })(typeof self !== "undefined" ? self : globalThis);

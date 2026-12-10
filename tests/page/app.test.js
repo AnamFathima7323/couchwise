@@ -39,7 +39,8 @@ test("an old, other-country or old-format catalogue is downloaded again, with mo
     assert.ok(log.some((u) => u.includes("/discover/tv")), "downloaded");
     assert.ok(log.some((u) => u.includes("with_keywords")), "mood searches ran");
     const { catalogue } = await p.storage.get("catalogue");
-    assert.equal(catalogue.v, 2);
+    assert.equal(catalogue.v, 3);
+    assert.deepEqual(catalogue.services, [F.NETFLIX]);
     assert.equal(catalogue.region, F.REGION);
     assert.equal(catalogue.items.length, F.COUNT);
     assert.ok(catalogue.items.some((i) => i.m && i.m.length), "items carry moods");
@@ -179,7 +180,7 @@ test("an OMDb limit is reported once, and titles stay", async () => {
   assert.ok(p.keys().length > 0);
 });
 
-test("search: catalogue matches, titles not on Netflix, filters, clearing, failures", async () => {
+test("search: catalogue matches, titles not on your services, filters, clearing, failures", async () => {
   const p = await open(ready());
   p.$("search").value = "Title 1";
   await p.submit("search-form");
@@ -190,7 +191,7 @@ test("search: catalogue matches, titles not on Netflix, filters, clearing, failu
   p.$("search").value = "outside";
   await p.submit("search-form");
   assert.deepEqual(p.keys(), ["movie:9001"]);
-  assert.ok(p.pills("movie:9001").includes("Not on Netflix here"));
+  assert.ok(p.pills("movie:9001").includes("Not on your services"));
   await p.choose("kind", "series");
   assert.deepEqual(p.keys(), [], "filters apply to search results");
   await p.choose("kind", "");

@@ -1,6 +1,6 @@
 /*
  * Settings, cache and the two web services (OMDb for IMDb / Rotten Tomatoes / Metacritic,
- * TMDB for genres, reviews, recommendations and what is on Netflix).
+ * TMDB for genres, reviews, recommendations and what is on each streaming service).
  * Loaded by the background worker (importScripts) and by the extension's pages (<script>).
  */
 (function (root) {
@@ -10,6 +10,7 @@
     omdbKey: "",
     tmdbKey: "",
     region: "",
+    services: [8], // TMDB provider ids; 8 is Netflix
     omdbDailyLimit: 950
   };
 

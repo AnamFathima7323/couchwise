@@ -60,6 +60,10 @@ a { color: var(--accent-2); }
 .pills { display: flex; flex-wrap: wrap; gap: 4px; }
 .pill { padding: 2px 6px; border-radius: 4px; background: var(--panel); font-size: 12px; font-weight: 700; }
 .pill.match { background: var(--accent); color: #fff; }
+.btn.surprise { width: 100%; margin-bottom: 6px; }
+.why-watch { background: var(--card); border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; margin: 12px 0; line-height: 1.45; }
+.why-watch b { color: var(--accent-2); }
+.pill.svc { background: var(--card); color: var(--muted); border: 1px solid var(--line); }
 .pill.seen { background: transparent; border: 1px solid var(--line); color: var(--muted); }
 
 .great { color: var(--great); }

@@ -7,6 +7,23 @@ const C = require(path.join(__dirname, "..", "..", "extension", "src", "lib", "c
 
 const REGION = "AE";
 const COUNT = 70; // more than one page of 60 cards, so "Show more" is exercised
+const NETFLIX = 8;
+const DISNEY = 337;
+const EXTRA = 5; // titles on Disney Plus only, past the 70 Netflix ones
+// the services TMDB lists in the region, in its order; more than 12, so "Show all" is exercised
+const SERVICES = [
+  { id: NETFLIX, name: "Netflix" },
+  { id: DISNEY, name: "Disney Plus" },
+  { id: 9, name: "Amazon Prime Video" },
+  ...Array.from({ length: 12 }, (_, k) => ({ id: 1000 + k, name: "Service " + String.fromCharCode(65 + k) })),
+  // listed under "Show all" with a reason: a store, a free channel, a copy of a plan, and a tiny service
+  { id: 2, name: "Apple TV Store", hidden: "store" },
+  { id: 2791, name: "JustWatch TV Beta", hidden: "free" },
+  { id: 1796, name: "Netflix Standard with Ads", hidden: "copy" },
+  { id: 999, name: "Tiny Films", hidden: "small" }
+];
+// what TMDB reports as the number of subscription titles (total_results): small for Tiny Films only
+const TOTAL = (id) => (id === 999 ? 4 : 1000);
 
 const GENRES = { 18: "Drama", 35: "Comedy", 28: "Action", 99: "Documentary", 10749: "Romance", 80: "Crime", 878: "Science Fiction", 10765: "Sci-Fi & Fantasy" };
 const GENRE_IDS = Object.keys(GENRES).map(Number);
@@ -33,6 +50,8 @@ function title(i) {
     popularity: i % 10 === 3 ? 1000 - (i - 1) * 10 : 1000 - i * 10, // every tenth title ties with the one before
     poster: "/p" + i + ".jpg",
     moods,
+    // every Netflix title (i < 70) is on Netflix, every third also on Disney Plus; the rest are Disney Plus only
+    services: i >= COUNT ? [DISNEY] : i % 3 === 0 ? [NETFLIX, DISNEY] : [NETFLIX],
     // OMDb side
     imdbID: id % 17 === 0 ? null : "tt" + String(1000000 + id),
     imdb: id % 5 === 0 ? null : Math.round((5 + ((id * 13) % 45) / 10) * 10) / 10,
@@ -41,22 +60,36 @@ function title(i) {
   };
 }
 
-const TITLES = Array.from({ length: COUNT }, (_, i) => title(i));
-const byKey = new Map(TITLES.map((t) => [t.key, t]));
-const byImdb = new Map(TITLES.filter((t) => t.imdbID).map((t) => [t.imdbID, t]));
+const TITLES = Array.from({ length: COUNT }, (_, i) => title(i)); // the Netflix ones
+const ALL = [...TITLES, ...Array.from({ length: EXTRA }, (_, k) => title(COUNT + k))];
+const byKey = new Map(ALL.map((t) => [t.key, t]));
+const byImdb = new Map(ALL.filter((t) => t.imdbID).map((t) => [t.imdbID, t]));
+const NAMES = Object.fromEntries(SERVICES.map((s) => [s.id, s.name]));
 
-/** The catalogue as the extension stores it. */
-function storedCatalogue(at) {
+/** The titles on any of these services. */
+const titlesOn = (services) => ALL.filter((t) => t.services.some((s) => services.includes(s)));
+
+/** The catalogue as the extension stores it, for these services (Netflix if none given). */
+function storedCatalogue(at, services) {
+  const ids = (services || [NETFLIX]).slice().sort((a, b) => a - b);
   return {
-    v: 2,
+    v: 3,
     region: REGION,
+    services: ids,
+    names: Object.fromEntries(ids.map((id) => [id, NAMES[id]])),
     at: at || Date.now(),
-    items: TITLES.map((t) => {
-      const it = { k: t.key, t: t.name, o: t.original, y: t.year, l: t.lang, g: t.genres, v: t.vote, c: t.votes, p: t.popularity, i: t.poster };
+    items: titlesOn(ids).map((t) => {
+      const it = { k: t.key, t: t.name, o: t.original, y: t.year, l: t.lang, g: t.genres, v: t.vote, c: t.votes, p: t.popularity, i: t.poster, s: t.services.filter((s) => ids.includes(s)) };
       if (t.moods) it.m = t.moods;
       return it;
     })
   };
+}
+
+/** The same catalogue as saved before services existed (format 2, Netflix only). */
+function oldCatalogue(at) {
+  const c = storedCatalogue(at);
+  return { v: 2, region: c.region, at: c.at, items: c.items.map(({ s, ...rest }) => rest) };
 }
 
 function profile(id, name, extra) {
@@ -153,17 +186,21 @@ function serve(o) {
     }
     const p = u.pathname.replace(/^\/3/, "");
     if (p === "/configuration") return { images: {} };
+    if (p === "/watch/providers/tv" || p === "/watch/providers/movie")
+      return { results: SERVICES.map((s, k) => ({ provider_id: s.id, provider_name: s.name, logo_path: "/l" + s.id + ".jpg", display_priorities: { [REGION]: k + 1 } })) };
     if (p === "/genre/tv/list" || p === "/genre/movie/list") return { genres: Object.entries(GENRES).map(([id, name]) => ({ id: Number(id), name })) };
     const disc = p.match(/^\/discover\/(tv|movie)$/);
     if (disc) {
       const type = disc[1];
       // mood searches: a title is found by a mood search when the fixture gives it that mood
       const mood = C.moodQueries().find((q) => q.type === type && Object.entries(q.params).every(([k, v]) => u.searchParams.get(k) === String(v)));
-      const pool = TITLES.filter((t) => t.type === type && (u.searchParams.get("with_keywords") || u.searchParams.get("with_genres") ? mood && (t.moods || []).includes(mood.mood) : true));
+      const on = (u.searchParams.get("with_watch_providers") || "").split("|").map(Number);
+      const pool = titlesOn(on).filter((t) => t.type === type && (u.searchParams.get("with_keywords") || u.searchParams.get("with_genres") ? mood && (t.moods || []).includes(mood.mood) : true));
       const page = Number(u.searchParams.get("page") || 1);
       const per = 20;
       return {
         page,
+        total_results: on.length === 1 ? TOTAL(on[0]) : pool.length,
         total_pages: Math.max(1, Math.ceil(pool.length / per)),
         results: pool.slice((page - 1) * per, page * per).map((t) => ({
           id: t.id,
@@ -184,7 +221,7 @@ function serve(o) {
     }
     if (p === "/search/multi") {
       const q = C.norm(u.searchParams.get("query"));
-      const hits = TITLES.filter((t) => C.norm(t.name).includes(q) || (q === "outside" && false));
+      const hits = ALL.filter((t) => C.norm(t.name).includes(q) || (q === "outside" && false));
       const outside = q.includes("outside") ? [{ media_type: "movie", id: 9001, title: "Outside Film", original_language: "fr", genre_ids: [18], vote_average: 7.1, vote_count: 400, popularity: 5, release_date: "2001-02-03", poster_path: "/o.jpg" }] : [];
       return {
         results: [
@@ -237,4 +274,4 @@ function serve(o) {
   };
 }
 
-module.exports = { REGION, COUNT, TITLES, byKey, PROFILES, storedCatalogue, routes, profile };
+module.exports = { REGION, COUNT, NETFLIX, DISNEY, SERVICES, NAMES, TITLES, ALL, titlesOn, byKey, PROFILES, storedCatalogue, oldCatalogue, routes, profile };

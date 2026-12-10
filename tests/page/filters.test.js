@@ -15,8 +15,9 @@ const FULL = process.env.COUCHWISE_SWEEP === "full";
 const PAGE = 60;
 const SETTINGS = { tmdbKey: "k".repeat(32), omdbKey: "abcd1234", region: F.REGION };
 
-async function openWith(profiles) {
-  const p = await H.open("app.html", { storage: { settings: SETTINGS, catalogue: F.storedCatalogue(), ...(profiles ? { profiles } : {}) }, routes: F.routes() });
+async function openWith(profiles, services) {
+  const settings = services ? { ...SETTINGS, services } : SETTINGS;
+  const p = await H.open("app.html", { storage: { settings, catalogue: F.storedCatalogue(0, services), ...(profiles ? { profiles } : {}) }, routes: F.routes() });
   assert.deepEqual(p.errors, [], "page loaded without errors");
   return p;
 }
@@ -32,7 +33,9 @@ async function loadAllScores(p) {
 }
 
 /** Sets the controls that differ from the current view, then checks the page. */
-function checker(p, profile, failures) {
+function checker(p, profile, failures, services) {
+  const ids = services || [F.NETFLIX];
+  const label = ids.length <= 2 ? ids.map((id) => F.NAMES[id]).join(" and ") : ids.length + " services";
   const current = {};
   let checks = 0;
   return {
@@ -40,7 +43,7 @@ function checker(p, profile, failures) {
       return checks;
     },
     async apply(view) {
-      for (const k of ["sort", "mood", "genre", "lang", "kind", "minRating", "hideWatched", "ratingsWeight"]) {
+      for (const k of ["sort", "service", "mood", "genre", "lang", "kind", "minRating", "hideWatched", "ratingsWeight"]) {
         if (view[k] === undefined || current[k] === view[k]) continue;
         const e = p.$(k);
         if (e.type === "checkbox") e.checked = view[k];
@@ -50,10 +53,11 @@ function checker(p, profile, failures) {
       }
       await H.settle(1);
       checks++;
-      const want = O.expected(view, profile, true);
+      const want = O.expected(view, profile, true, ids);
       const got = p.keys();
       const summary = p.text("summary");
-      const wantSummary = want.length.toLocaleString() + " titles on Netflix (" + F.REGION + ")";
+      // with the Service filter on, the summary names that service alone
+      const wantSummary = want.length.toLocaleString() + " titles on " + (view.service ? F.NAMES[view.service] : label) + " (" + F.REGION + ")";
       const problems = [];
       if (JSON.stringify(got) !== JSON.stringify(want.slice(0, PAGE))) problems.push(`cards ${got.length} [${got.slice(0, 5)}...] expected ${want.length} [${want.slice(0, 5)}...]`);
       if (summary !== wantSummary) problems.push(`summary "${summary}" expected "${wantSummary}"`);
@@ -68,11 +72,12 @@ function values(p, id) {
   return p.options(id);
 }
 
-async function sweep(p, profile) {
+async function sweep(p, profile, services) {
   await loadAllScores(p);
   const failures = [];
-  const c = checker(p, profile, failures);
+  const c = checker(p, profile, failures, services);
   const sorts = values(p, "sort");
+  const svcs = services ? values(p, "service") : [""];
   const moods = values(p, "mood");
   const genres = values(p, "genre");
   const langs = values(p, "lang");
@@ -83,29 +88,52 @@ async function sweep(p, profile) {
   // one in the loop is computed with every score loaded
   await p.choose("sort", sorts[sorts.length - 1]);
   if (FULL) {
-    for (const sort of sorts) for (const mood of moods) for (const genre of genres) for (const lang of langs) for (const kind of kinds) for (const minRating of mins) for (const hideWatched of hides)
-      await c.apply({ sort, mood, genre, lang, kind, minRating, hideWatched });
+    for (const service of svcs) for (const sort of sorts) for (const mood of moods) for (const genre of genres) for (const lang of langs) for (const kind of kinds) for (const minRating of mins) for (const hideWatched of hides)
+      await c.apply({ sort, service, mood, genre, lang, kind, minRating, hideWatched });
   } else {
-    for (const sort of sorts) {
-      for (const mood of moods) for (const kind of kinds) for (const minRating of mins) for (const hideWatched of hides) await c.apply({ sort, mood, genre: "", lang: "", kind, minRating, hideWatched });
-      for (const genre of genres) for (const lang of langs) for (const hideWatched of hides) await c.apply({ sort, mood: "", genre, lang, kind: "", minRating: 0, hideWatched });
-    }
+    for (const service of svcs)
+      for (const sort of sorts) {
+        for (const mood of moods) for (const kind of kinds) for (const minRating of mins) for (const hideWatched of hides) await c.apply({ sort, service, mood, genre: "", lang: "", kind, minRating, hideWatched });
+        for (const genre of genres) for (const lang of langs) for (const hideWatched of hides) await c.apply({ sort, service, mood: "", genre, lang, kind: "", minRating: 0, hideWatched });
+      }
     if (profile)
-      for (const ratingsWeight of [0, 25, 50, 75, 100]) for (const mood of moods) for (const hideWatched of hides) await c.apply({ sort: "match", mood, genre: "", lang: "", kind: "", minRating: 0, hideWatched, ratingsWeight });
+      for (const ratingsWeight of [0, 25, 50, 75, 100]) for (const mood of moods) for (const hideWatched of hides) await c.apply({ sort: "match", service: "", mood, genre: "", lang: "", kind: "", minRating: 0, hideWatched, ratingsWeight });
   }
   assert.deepEqual(failures, [], `${failures.length ? failures.length + "+" : 0} of ${c.checks} combinations differ from what should show`);
   return c.checks;
 }
 
-test("every filter combination, no profile", async () => {
+test("every filter combination, no profile", async (t) => {
   const p = await openWith(null);
   assert.ok(!values(p, "sort").includes("match"), "no 'Best for' sort without a profile");
   const n = await sweep(p, null);
   assert.ok(n > 100);
+  t.diagnostic(n + " combinations checked");
+});
+
+test("every filter combination, two services (Netflix and Disney Plus)", async (t) => {
+  const services = [F.NETFLIX, F.DISNEY];
+  const p = await openWith(null, services);
+  assert.deepEqual(values(p, "service"), ["", String(F.NETFLIX), String(F.DISNEY)]);
+  assert.equal(p.$("service-wrap").hidden, false);
+  const n = await sweep(p, null, services);
+  assert.ok(n > 100);
+  t.diagnostic(n + " combinations checked");
+});
+
+test("every filter combination, two services, profile me", async (t) => {
+  const services = [F.NETFLIX, F.DISNEY];
+  const p = await openWith(F.PROFILES, services);
+  const btn = [...p.$("profiles").querySelectorAll("button")].find((b) => b.textContent === F.PROFILES.me.name);
+  await p.click(btn);
+  await p.choose("ratingsWeight", 25);
+  const n = await sweep(p, { ...F.PROFILES.me }, services);
+  assert.ok(n > 100);
+  t.diagnostic(n + " combinations checked");
 });
 
 for (const id of ["me", "home"])
-  test(`every filter combination, profile ${id}`, async () => {
+  test(`every filter combination, profile ${id}`, async (t) => {
     const p = await openWith(F.PROFILES);
     const btn = [...p.$("profiles").querySelectorAll("button")].find((b) => b.textContent === F.PROFILES[id].name);
     await p.click(btn);
@@ -115,6 +143,7 @@ for (const id of ["me", "home"])
     await p.choose("ratingsWeight", 25);
     const n = await sweep(p, prof);
     assert.ok(n > 100);
+    t.diagnostic(n + " combinations checked");
   });
 
 test("the list keeps its order while scores arrive and filters go on and off", async () => {

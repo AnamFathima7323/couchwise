@@ -1,5 +1,5 @@
 /*
- * The Couchwise page: everything on Netflix in your country, with ratings, filters,
+ * The Couchwise page: everything on your streaming services in your country, with ratings, filters,
  * personal picks per profile, search, and a details view with episode ratings.
  * Runs as an extension page; nothing here touches netflix.com. All outside text is
  * inserted with textContent, never as HTML.
@@ -44,9 +44,10 @@
   let rankContext = "";
   let rankStale = false; // scores arrived after the sort values were worked out: offer "Re-sort"
   const SCORE_SORTS = ["rating", "rt", "match"];
-  const view = { profileId: "", sort: "match", genre: "", lang: "", mood: "", kind: "", minRating: 0, hideWatched: true, ratingsWeight: 25, limit: PAGE };
+  const view = { profileId: "", sort: "match", service: "", genre: "", lang: "", mood: "", kind: "", minRating: 0, hideWatched: true, ratingsWeight: 25, limit: PAGE };
 
-  function indexCatalogue(raw) {
+  function indexCatalogue(stored) {
+    const raw = B.upgradeCatalogue(stored); // one saved before services existed is Netflix's
     const pool = ((raw && raw.items) || []).map((i) => ({
       key: i.k,
       title: i.t,
@@ -61,7 +62,8 @@
       poster: i.i || "",
       moods: Array.isArray(i.m) ? i.m.map((x) => C.MOOD_NAMES[x]).filter(Boolean) : undefined,
       normTitle: C.norm(i.t),
-      onNetflix: true
+      services: Array.isArray(i.s) ? i.s : [],
+      onService: true
     }));
     const langCount = {};
     for (const x of pool) for (const l of x.languages) langCount[l] = (langCount[l] || 0) + 1;
@@ -71,6 +73,8 @@
       v: raw && raw.v,
       region: raw && raw.region,
       at: raw && raw.at,
+      services: (raw && raw.services) || [],
+      names: (raw && raw.names) || {},
       genres: [...new Set(pool.flatMap((x) => x.genres))].sort(),
       languages: Object.entries(langCount).sort((a, b) => b[1] - a[1]).map(([l]) => l)
     };
@@ -130,9 +134,9 @@
     }
     const region = settings.region || A.guessRegion();
     // an empty catalogue still counts as fresh, so a country with nothing listed is not downloaded on every visit
-    const fresh = B.isFresh(catalogue, region);
+    const fresh = B.isFresh(catalogue, region, B.servicesOf(settings));
     if (fresh) return;
-    notice("Loading what is on Netflix in your country...", "progress");
+    notice("Loading what is streaming on your services...", "progress");
     try {
       const raw = await B.getCatalogue(settings, (t) => notice(t, "progress"));
       catalogue = indexCatalogue(raw);
@@ -186,6 +190,10 @@
         )
       );
     fillSelect($("sort"), [...(prof ? [["match", "Best for " + prof.name]] : []), ["rating", "IMDb rating"], ["rt", "Rotten Tomatoes"], ["popular", "Popular now"], ["newest", "Newest"]], view.sort);
+    const many = catalogue.services.length > 1;
+    $("service-wrap").hidden = !many;
+    if (!many || !catalogue.services.includes(Number(view.service))) view.service = "";
+    fillSelect($("service"), [["", "Any service"], ...catalogue.services.map((id) => [String(id), serviceName(id)])], view.service);
     fillSelect($("mood"), [["", "Any mood"], ...Object.keys(C.MOODS).map((m) => [m, m])], view.mood);
     fillSelect($("genre"), [["", "Any genre"], ...catalogue.genres.map((g) => [g, g])], view.genre);
     fillSelect($("lang"), [["", "Any language"], ...catalogue.languages.map((l) => [l, l])], view.lang);
@@ -211,6 +219,7 @@
     const source = searchItems || catalogue.pool;
     const out = [];
     for (const it of source) {
+      if (view.service && !(it.services || []).includes(Number(view.service))) continue;
       if (view.kind && it.kind !== view.kind) continue;
       if (view.genre && !it.genres.includes(view.genre)) continue;
       if (view.lang && !it.languages.includes(view.lang)) continue;
@@ -263,8 +272,9 @@
     else if (it.tmdbVote != null) pills.push(el("span", { class: "pill " + ratingClass(it.tmdbVote), title: "TMDB viewer rating", text: "TMDB " + it.tmdbVote.toFixed(1) }));
     if (s && s.rt != null) pills.push(el("span", { class: "pill " + rtClass(s.rt), text: "RT " + s.rt + "%" }));
     if (prof && m.watched) pills.push(el("span", { class: "pill seen", text: m.watched === -1 ? "Not for you" : "Watched" + (it.kind === "series" && m.watched > 1 ? " \u00b7 " + m.watched + " eps" : "") }));
-    else if (prof && it.onNetflix) pills.push(el("span", { class: "pill match", text: m.pct + "% match" }));
-    if (!it.onNetflix) pills.push(el("span", { class: "pill na", text: "Not on Netflix here" }));
+    else if (prof && it.onService) pills.push(el("span", { class: "pill match", text: m.pct + "% match" }));
+    if (!it.onService) pills.push(el("span", { class: "pill na", text: "Not on your services" }));
+    else if (catalogue.services.length > 1 && it.services.length) pills.push(el("span", { class: "pill svc", text: it.services.map(serviceName).join(" · ") }));
     return pills;
   }
 
@@ -299,13 +309,22 @@
       box.append(card);
       if (!scores.has(x.it.key) && settings.omdbKey && settings.tmdbKey) cardObserver.observe(card);
     }
-    const where = catalogue.region ? " on Netflix (" + catalogue.region + ")" : "";
+    // with the Service filter on, the count is of that service's titles: name it alone
+    const where = catalogue.region ? " on " + (view.service ? serviceName(Number(view.service)) : servicesLabel()) + " (" + catalogue.region + ")" : "";
     $("summary").textContent = searchItems ? list.length + " results for “" + $("search").value.trim() + "”" : list.length.toLocaleString() + " titles" + where;
     $("more").hidden = list.length <= shown.length;
     updateFilterButtons();
   }
 
-  const filtersOn = () => !!(view.mood || view.genre || view.lang || view.kind || view.minRating);
+  const filtersOn = () => !!(view.service || view.mood || view.genre || view.lang || view.kind || view.minRating);
+
+  const serviceName = (id) => catalogue.names[id] || (id === B.NETFLIX ? "Netflix" : "Service " + id);
+
+  /** "Netflix", "Netflix and Disney Plus", or "3 services". */
+  function servicesLabel() {
+    const ids = catalogue.services.length ? catalogue.services : [B.NETFLIX];
+    return ids.length <= 2 ? ids.map(serviceName).join(" and ") : ids.length + " services";
+  }
 
   function updateFilterButtons() {
     $("clearFilters").hidden = !filtersOn();
@@ -393,7 +412,8 @@
             popularity: r.popularity || 0,
             poster: /^\/[\w.-]+$/.test(r.poster_path || "") ? r.poster_path : "",
             normTitle: C.norm(r.name || r.title),
-            onNetflix: false
+            services: [],
+            onService: false
           };
         });
       view.limit = PAGE;
@@ -446,9 +466,91 @@
     return el("div", { class: "muted" }, what + ": " + ((e && e.message) || "unavailable") + " ", e && (e.code === "auth" || e.code === "nokey") ? settingsLink() : null);
   }
 
-  async function openDetail(it) {
+  // ---------- surprise me ----------
+
+  const SURPRISE_POOL = 25; // a random pick among this many of the best candidates
+  const recentSurprises = []; // the last few picks, so "Another one" does not repeat them
+
+  /**
+   * A well-rated title the profile has not watched, from the list as filtered now (services,
+   * mood, genre and the rest), best for the profile's taste or, with no profile, best rated.
+   */
+  function surprisePick() {
+    const prof = profiles[view.profileId];
+    const saved = searchItems;
+    searchItems = null; // pick from the catalogue, not from search results
+    let list;
+    try {
+      list = filtered().filter((x) => !x.m.watched && x.it.onService);
+    } finally {
+      searchItems = saved;
+    }
+    // well rated first; relax only when the filters leave too few
+    let good = list.filter((x) => x.r != null && x.r >= 7);
+    if (good.length < 5) good = list.filter((x) => x.r != null && x.r >= 6);
+    if (!good.length) good = list;
+    if (!good.length) return null;
+    const value = (x) => (prof ? C.rankScore(x.m.pct / 100, x.r, x.m.rec, 50) : x.r ?? 0);
+    good.sort((a, b) => value(b) - value(a) || b.it.popularity - a.it.popularity);
+    const best = good.slice(0, SURPRISE_POOL);
+    let pool = best.filter((x) => !recentSurprises.includes(x.it.key));
+    // every candidate was shown lately: allow repeats, but not the one on screen now
+    if (!pool.length) pool = best.length > 1 ? best.filter((x) => x.it.key !== recentSurprises[recentSurprises.length - 1]) : best;
+    const x = pool[Math.floor(Math.random() * pool.length)];
+    recentSurprises.push(x.it.key);
+    if (recentSurprises.length > 10) recentSurprises.shift();
+    return x;
+  }
+
+  /** A short note, from real data only, on why the pick is worth watching. */
+  function whyWatch(x) {
+    const it = x.it;
+    const prof = profiles[view.profileId];
+    const parts = [];
+    if (prof && x.m.pct >= 60) parts.push(x.m.why ? `A ${x.m.pct}% match for ${prof.name}, because you watched ${x.m.why}.` : `A ${x.m.pct}% match for ${prof.name}'s taste.`);
+    const s = scores.get(it.key);
+    const imdb = s && s.imdb != null ? s.imdb : null;
+    const rt = s && s.rt != null ? s.rt : null;
+    if (imdb != null && rt != null && rt >= 75) parts.push(`Rated ${imdb.toFixed(1)} on IMDb and ${rt}% on Rotten Tomatoes.`);
+    else if (imdb != null) parts.push(`Rated ${imdb.toFixed(1)} on IMDb.`);
+    else if (it.tmdbVote != null) parts.push(`Viewers rate it ${it.tmdbVote.toFixed(1)} on TMDB.`);
+    const kind = [it.year, it.languages[0], (it.genres[0] || "").toLowerCase(), it.kind === "series" ? "show" : "film"].filter(Boolean).join(" ");
+    // "an" before a vowel sound: "an English", "an 1899", "an 11..."; but "a Ukrainian", "a Uyghur"
+    parts.push(`A${/^(?!u[kyn])([aeiou]|8|11|18)/i.test(kind) ? "n" : ""} ${kind}.`);
+    if (it.moods && it.moods.length) parts.push("Mood: " + it.moods.slice(0, 3).join(", ").toLowerCase() + ".");
+    if (catalogue.services.length > 1 && it.services.length) parts.push("On " + it.services.map(serviceName).join(" and ") + ".");
+    return parts.join(" ");
+  }
+
+  function surprise() {
+    const x = surprisePick();
+    if (!x) {
+      notice("Nothing to suggest with these filters. Clear some filters and try again.", "info");
+      return;
+    }
+    openDetail(x.it, whyWatch(x));
+  }
+
+  /**
+   * Netflix titles open Netflix's own search. For any other service, or a title on none of
+   * them, TMDB's "where to watch" page (JustWatch's links for the country) shows every way to watch it.
+   */
+  function watchLinks(it, type, id) {
+    const links = [];
+    const onNetflix = (it.services || []).includes(B.NETFLIX);
+    if (onNetflix) links.push(el("a", { class: "btn", href: "https://www.netflix.com/search?q=" + encodeURIComponent(it.title), target: "_blank", rel: "noopener noreferrer" }, "Watch on Netflix"));
+    const others = (it.services || []).filter((s) => s !== B.NETFLIX);
+    if (others.length || !onNetflix) {
+      const region = catalogue.region || settings.region || A.guessRegion();
+      links.push(el("a", { class: onNetflix ? "btn quiet" : "btn", href: "https://www.themoviedb.org/" + type + "/" + id + "/watch?locale=" + encodeURIComponent(region), target: "_blank", rel: "noopener noreferrer" }, "Where to watch"));
+    }
+    return links;
+  }
+
+  async function openDetail(it, why) {
     const token = ++detailToken;
-    lastFocus = document.activeElement;
+    // "Another one" opens a title from inside the details: keep returning focus to what opened them first
+    if (!$("detail").contains(document.activeElement)) lastFocus = document.activeElement;
     lastKey = it.key;
     const box = $("detail");
     box.textContent = "";
@@ -466,8 +568,9 @@
         el(
           "div",
           { class: "actions" },
-          el("a", { class: "btn", href: "https://www.netflix.com/search?q=" + encodeURIComponent(it.title), target: "_blank", rel: "noopener noreferrer" }, it.onNetflix ? "Watch on Netflix" : "Search Netflix"),
-          el("a", { class: "btn quiet", href: "https://www.themoviedb.org/" + type + "/" + id, target: "_blank", rel: "noopener noreferrer" }, "TMDB page")
+          ...watchLinks(it, type, id),
+          el("a", { class: "btn quiet", href: "https://www.themoviedb.org/" + type + "/" + id, target: "_blank", rel: "noopener noreferrer" }, "TMDB page"),
+          why ? el("button", { type: "button", class: "btn quiet", id: "surprise-again", onclick: surprise }, "Another one") : null
         )
       )
     );
@@ -476,7 +579,8 @@
     if (it.moods && it.moods.length) personal.append(el("div", {}, el("b", { text: "Mood: " }), it.moods.join(", ")));
     const about = el("div", { class: "about" });
     const episodesBox = el("div", { class: "episodes" });
-    box.append(close, head, scoresBox, personal, about, episodesBox);
+    const note = why ? el("div", { class: "why-watch", role: "note" }, el("b", { text: "Why watch it: " }), why) : null;
+    box.append(close, head, note, scoresBox, personal, about, episodesBox);
     box.hidden = false;
     $("detail-backdrop").hidden = false;
     close.focus();
@@ -607,6 +711,7 @@
     renderControls();
     renderList();
     onFilter("sort", "sort");
+    onFilter("service", "service");
     onFilter("mood", "mood");
     onFilter("genre", "genre");
     onFilter("lang", "lang");
@@ -620,11 +725,12 @@
       $("sort").focus(); // the button hides itself; keep keyboard focus on something visible
     });
     $("clearFilters").addEventListener("click", () => {
-      Object.assign(view, { mood: "", genre: "", lang: "", kind: "", minRating: 0, limit: PAGE });
+      Object.assign(view, { service: "", mood: "", genre: "", lang: "", kind: "", minRating: 0, limit: PAGE });
       renderControls();
       renderList();
       $("sort").focus();
     });
+    $("surprise").addEventListener("click", surprise);
     $("more").addEventListener("click", () => {
       view.limit += PAGE;
       renderList();

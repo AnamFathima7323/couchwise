@@ -78,7 +78,9 @@ test("catalogue reads every page and caches for three days", async () => {
   assert.equal(cat.region, "GB");
   assert.deepEqual(plain(cat.items.map((i) => i.k).sort()), ["movie:10", "tv:1", "tv:2", "tv:3"]);
   const two = cat.items.find((i) => i.k === "tv:2");
-  assert.deepEqual(plain(two), { k: "tv:2", t: "Pick One", o: "", y: "2024", l: "ko", g: ["Drama", "Romance"], v: 7.9, c: 300, p: 50, i: "", m: [3] });
+  assert.deepEqual(plain(two), { k: "tv:2", t: "Pick One", o: "", y: "2024", l: "ko", g: ["Drama", "Romance"], v: 7.9, c: 300, p: 50, i: "", m: [3], s: [8] });
+  assert.deepEqual(plain(cat.services), [8], "Netflix when no service is chosen");
+  assert.equal(cat.names[8], "Netflix");
   assert.ok(progress.some((t) => /page 2 of 2/.test(t)));
   const calls = fetch.calls.length;
   await B.getCatalogue(settings);
@@ -193,4 +195,172 @@ test("two pages asking for the catalogue at once download it once", async () => 
   const { fetch: f2, B: B2, settings: s2 } = setup();
   await B2.refreshCatalogue(s2);
   assert.equal(discover, f2.calls.filter((c) => c.url.pathname.startsWith("/3/discover/")).length);
+});
+
+// ---------- several services ----------
+
+const MULTI = {
+  8: { tv: [{ id: 1, name: "Only Netflix" }, { id: 2, name: "On Both" }], movie: [] },
+  337: { tv: [{ id: 2, name: "On Both" }], movie: [{ id: 20, title: "Only Disney" }] }
+};
+
+function multiRoutes(u) {
+  const p = u.pathname.replace(/^\/3/, "");
+  if (p === "/genre/tv/list" || p === "/genre/movie/list") return { genres: [] };
+  if (p === "/watch/providers/tv")
+    return { results: [{ provider_id: 337, provider_name: "Disney Plus", display_priorities: { GB: 3 }, logo_path: "/d.jpg" }, { provider_id: 8, provider_name: "Netflix", display_priorities: { GB: 1 }, logo_path: "/n.jpg" }, { provider_id: "bad", provider_name: "x" }] };
+  if (p === "/watch/providers/movie")
+    return { results: [{ provider_id: 9, provider_name: "Amazon Prime Video", display_priority: 2, logo_path: "javascript:1" }, { provider_id: 8, provider_name: "Netflix", display_priorities: { GB: 1 } }] };
+  const d = p.match(/^\/discover\/(tv|movie)$/);
+  if (d) {
+    const ids = u.searchParams.get("with_watch_providers").split("|").map(Number);
+    if (u.searchParams.get("with_keywords") || u.searchParams.get("with_genres")) {
+      // every mood search finds the Disney film, so only new titles may take moods from it
+      const hits = d[1] === "movie" && ids.includes(337) ? [{ id: 20 }] : d[1] === "tv" && ids.includes(8) ? [{ id: 1 }] : [];
+      return { page: 1, total_pages: 1, results: hits };
+    }
+    assert.equal(ids.length, 1, "titles are read one service at a time, so each title knows its services");
+    const results = ((MULTI[ids[0]] || {})[d[1]] || []).map((r) => ({ ...r, original_language: "en", genre_ids: [], vote_count: 50, vote_average: 7, popularity: 1 }));
+    return { page: 1, total_pages: 1, results };
+  }
+  return { status: 404, body: {} };
+}
+
+function multiSetup(initial, fail) {
+  const storage = fakeStorage(initial);
+  // fail(url): true answers that request with HTTP 403, as a key or service problem would
+  const fetch = fakeFetch((u) => (fail && fail(u) ? { status: 403, body: {} } : multiRoutes(u)));
+  const ctx = loadScripts(["lib/core.js", "lib/api.js", "lib/builder.js"], { storage, fetch, language: "en-GB" });
+  const settings = { tmdbKey: "t", omdbKey: "o", region: "GB", omdbDailyLimit: 950 };
+  return { B: ctx.RLBuilder, storage, fetch, settings };
+}
+
+const discovered = (fetch, from) =>
+  fetch.calls.slice(from || 0).filter((c) => c.url.pathname.startsWith("/3/discover/") && !c.url.searchParams.get("with_keywords") && !c.url.searchParams.get("with_genres")).map((c) => c.url.searchParams.get("with_watch_providers"));
+
+test("services: TMDB's list for the region, in its order, kept a week", async () => {
+  const { B, fetch, settings } = multiSetup();
+  const list = plain(await B.serviceList(settings, "GB"));
+  assert.deepEqual(list.map((x) => x.name), ["Netflix", "Amazon Prime Video", "Disney Plus"]);
+  assert.equal(list[0].logo, "/n.jpg");
+  assert.equal(list[1].logo, "", "an unsafe logo path is dropped");
+  const calls = fetch.calls.length;
+  await B.serviceList(settings, "GB");
+  assert.equal(fetch.calls.length, calls, "cached");
+  assert.deepEqual(plain(B.servicesOf({})), [8]);
+  assert.deepEqual(plain(B.servicesOf({ services: [337, "8", 337, -1, "x"] })), [8, 337]);
+  assert.deepEqual(plain(B.servicesOf({ services: [] })), [8], "never none");
+});
+
+test("services: titles know their services; ticking and unticking downloads only what changed", async () => {
+  const { B, storage, fetch, settings } = multiSetup();
+  const both = { ...settings, services: [337, 8] };
+  const cat = plain(await B.getCatalogue(both));
+  assert.deepEqual(cat.services, [8, 337]);
+  assert.deepEqual(cat.names, { 8: "Netflix", 337: "Disney Plus" });
+  const s = Object.fromEntries(cat.items.map((i) => [i.k, i.s]));
+  assert.deepEqual(s, { "tv:1": [8], "tv:2": [8, 337], "movie:20": [337] });
+  assert.ok(cat.items.every((i) => Array.isArray(i.m)), "every title has moods worked out");
+  assert.deepEqual(discovered(fetch).sort(), ["337", "337", "8", "8"]);
+  const moodCalls = fetch.calls.filter((c) => c.url.searchParams.get("with_keywords") || c.url.searchParams.get("with_genres"));
+  assert.ok(moodCalls.length && moodCalls.every((c) => c.url.searchParams.get("with_watch_providers") === "8|337"), "one mood search covers both services");
+  const at = cat.at;
+
+  // untick Netflix: nothing downloads, its titles go, shared titles stay
+  let from = fetch.calls.length;
+  const disney = plain(await B.getCatalogue({ ...settings, services: [337] }));
+  assert.equal(fetch.calls.length, from, "no download to drop a service");
+  assert.deepEqual(disney.items.map((i) => [i.k, i.s]).sort(), [["movie:20", [337]], ["tv:2", [337]]]);
+  assert.equal(disney.at, at, "the three-day refresh keeps its date");
+
+  // tick Netflix again: only Netflix downloads; moods go to its new titles only
+  from = fetch.calls.length;
+  const again = plain(await B.getCatalogue(both));
+  assert.deepEqual(discovered(fetch, from), ["8", "8"]);
+  assert.ok(fetch.calls.slice(from).filter((c) => c.url.searchParams.get("with_keywords") || c.url.searchParams.get("with_genres")).every((c) => c.url.searchParams.get("with_watch_providers") === "8"));
+  assert.deepEqual(Object.fromEntries(again.items.map((i) => [i.k, i.s])), s);
+  const film = again.items.find((i) => i.k === "movie:20");
+  assert.deepEqual(film.m, cat.items.find((i) => i.k === "movie:20").m, "a kept title keeps its moods");
+  assert.deepEqual(plain(storage.data.catalogue.services), [8, 337]);
+
+  // a new region downloads everything again
+  from = fetch.calls.length;
+  await B.getCatalogue({ ...both, region: "US" });
+  assert.deepEqual(discovered(fetch, from).sort(), ["337", "337", "8", "8"]);
+});
+
+test("services: a catalogue saved before services existed is kept as Netflix's", async () => {
+  const old = { v: 2, region: "GB", at: Date.now(), items: [{ k: "tv:1", t: "Old", o: "", y: "2020", l: "en", g: [], v: 7, c: 50, p: 1, i: "", m: [2] }] };
+  const { B, storage, fetch, settings } = multiSetup({ catalogue: old });
+  const cat = plain(await B.getCatalogue(settings));
+  assert.equal(fetch.calls.length, 0, "no download");
+  assert.equal(cat.v, 3);
+  assert.deepEqual(cat.services, [8]);
+  assert.deepEqual(cat.items[0].s, [8]);
+  assert.deepEqual(cat.items[0].m, [2]);
+  assert.equal(storage.data.catalogue.v, 3, "saved in the new format");
+  assert.ok(B.isFresh(cat, "GB", [8]));
+  assert.ok(!B.isFresh(cat, "GB", [8, 337]));
+  assert.ok(B.isFresh(cat, "GB"), "services may be left out");
+  assert.ok(!B.isFresh(old, "GB"));
+});
+
+// ---------- review, 10 Dec ----------
+
+const titleRead = (u, id, type) => u.pathname === "/3/discover/" + type && u.searchParams.get("with_watch_providers") === String(id) && !u.searchParams.get("with_keywords") && !u.searchParams.get("with_genres");
+
+test("services: a download that fails half way saves nothing, and the old catalogue stays", async () => {
+  let failing = false;
+  const { B, storage, settings } = multiSetup(undefined, (u) => failing && titleRead(u, 337, "movie"));
+  const netflix = plain(await B.getCatalogue(settings));
+  failing = true; // Disney Plus shows read fine, then its films fail
+  await assert.rejects(B.getCatalogue({ ...settings, services: [8, 337] }), /HTTP 403/);
+  assert.deepEqual(plain(storage.data.catalogue), netflix, "the Netflix catalogue is kept as it was, not saved half done");
+  assert.ok(!B.isFresh(storage.data.catalogue, "GB", [8, 337]), "so the next visit tries again");
+
+  // with nothing stored, a failure stores nothing
+  const empty = multiSetup(undefined, (u) => titleRead(u, 337, "movie"));
+  await assert.rejects(empty.B.getCatalogue({ ...empty.settings, services: [8, 337] }));
+  assert.equal(empty.storage.data.catalogue, undefined);
+});
+
+test("services: a change when the catalogue is past three days downloads every service afresh", async () => {
+  const { B, storage, fetch, settings } = multiSetup();
+  await B.getCatalogue(settings);
+  storage.data.catalogue.at = Date.now() - 4 * 86400000;
+  const from = fetch.calls.length;
+  const cat = plain(await B.getCatalogue({ ...settings, services: [8, 337] }));
+  assert.deepEqual(discovered(fetch, from).sort(), ["337", "337", "8", "8"]);
+  assert.ok(Date.now() - cat.at < 60000, "a new date");
+});
+
+test("services: the settings page and an open page asking for a new service at once read it once", async () => {
+  const { B, fetch, settings } = multiSetup();
+  await B.getCatalogue(settings);
+  const from = fetch.calls.length;
+  const both = { ...settings, services: [8, 337] };
+  const [a, b] = await Promise.all([B.getCatalogue(both), B.getCatalogue(both)]);
+  assert.deepEqual(discovered(fetch, from), ["337", "337"], "Disney Plus read once, Netflix not again");
+  assert.deepEqual(plain(a), plain(b));
+});
+
+test("services: which ones wait under Show all, and why", async () => {
+  const { B } = multiSetup();
+  const h = (id, name, count) => B.serviceHidden({ id, name, count });
+  assert.equal(h(2, "Apple TV Store"), "store");
+  assert.equal(h(10, "Amazon Video"), "store");
+  assert.equal(h(192, "YouTube"), "store");
+  assert.equal(h(5555, "Some Film Store"), "store", "by name, in any country");
+  assert.equal(h(188, "YouTube Premium"), "", "a subscription");
+  assert.equal(h(2791, "JustWatch TV Beta"), "free");
+  assert.equal(h(638, "Public Domain Movies"), "free");
+  assert.equal(h(1796, "Netflix Standard with Ads"), "copy");
+  assert.equal(h(2100, "Amazon Prime Video with Ads"), "copy");
+  assert.equal(h(175, "Netflix Kids"), "copy");
+  assert.equal(h(677, "Eventive", 7), "small");
+  assert.equal(h(8, "Netflix", 9000), "");
+  assert.equal(h(38, "BBC iPlayer", 693), "", "TMDB's other kinds of titles are not used: they are unreliable");
+  assert.equal(h(8, "Netflix"), "", "not counted: kept");
+  assert.equal(h(8, "Netflix", 49), "small");
+  assert.equal(h(8, "Netflix", 50), "");
 });

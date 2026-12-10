@@ -34,6 +34,10 @@ label { display: block; font-weight: 600; margin-top: 10px; }
 label .muted { font-weight: 400; }
 label.check { font-weight: 400; display: flex; gap: 8px; align-items: center; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+fieldset.services { border: 0; padding: 0; margin: 14px 0 0; }
+fieldset.services legend { font-weight: 600; padding: 0; }
+.service-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; margin-bottom: 6px; }
+.service-grid label.check { margin-top: 2px; }
 input[type="text"], input[type="password"], select {
   flex: 1 1 240px;
   padding: 8px 10px;

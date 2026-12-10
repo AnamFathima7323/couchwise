@@ -77,7 +77,7 @@ func place(_ img: NSImage, in box: CGRect) {
 
 // screenshots: a caption on top, the screenshot below, 1280x800
 let captions: [(String, String, String)] = [
-  ("picks-and-details.jpg", "Everything on Netflix in your country, with real ratings", "IMDb and Rotten Tomatoes on every title, and every episode's rating in one grid"),
+  ("picks-and-details.jpg", "Everything on your streaming services, with real ratings", "IMDb and Rotten Tomatoes on every title, and every episode's rating in one grid"),
   ("personal-picks.jpg", "Picks for each profile, and why", "Import a profile's history once: titles are ranked by how well they fit, \"because you watched\" included"),
   ("title-details.jpg", "Know before you start", "Scores, awards, tags and episode ratings for any film or show"),
   ("import-profile.jpg", "Private by design", "No account and no server: your history, profiles and keys stay in your browser"),
@@ -98,8 +98,8 @@ render("promo-small-440x280.png", 440, 280) { r in
   fill(CGRect(x: 0, y: 0, width: 440, height: 6), accent)
   icon(in: CGRect(x: 32, y: 150, width: 84, height: 84))
   say("Couchwise", 40, text, weight: .bold, at: CGPoint(x: 132, y: 176))
-  say("Ratings and picks for", 21, muted, at: CGPoint(x: 34, y: 96))
-  say("what is streaming near you", 21, muted, at: CGPoint(x: 34, y: 68))
+  say("Ratings and picks for what", 21, muted, at: CGPoint(x: 34, y: 96))
+  say("streams on your services", 21, muted, at: CGPoint(x: 34, y: 68))
   say("IMDb · Rotten Tomatoes · episodes", 15, accent2, weight: .semibold, at: CGPoint(x: 34, y: 30))
 }
 

@@ -367,7 +367,7 @@
    * Turns TMDB "recommendations" lists into ranked picks.
    * sources: [{key, title, weight, n}] (the profile's favourites, best first)
    * lists:   {sourceKey: [candidateKey, ...]} in TMDB's order (page 1 then page 2)
-   * available: Set of keys streaming on Netflix in the region; watched: Set of keys
+   * available: Set of keys streaming on the chosen services in the region; watched: Set of keys
    */
   function scoreRecommendations(sources, lists, available, watched, limit) {
     const scores = new Map();
@@ -458,7 +458,7 @@
   /*
    * Moods come from TMDB keywords (what TMDB's own contributors tag a title with) plus a
    * few genre searches, each with genres that rule a title out. The catalogue download
-   * asks TMDB which Netflix titles match each search, so a title is "Mind-bending" because
+   * asks TMDB which titles on the chosen services match each search, so a title is "Mind-bending" because
    * it is tagged "plot twist" or "time loop", not because one of its genres is Fantasy.
    * Ids are TMDB keyword and genre ids. Genres: 16 Animation, 18 Drama, 27 Horror,
    * 28 Action, 35 Comedy, 53 Thriller, 80 Crime, 99 Documentary, 9648 Mystery,

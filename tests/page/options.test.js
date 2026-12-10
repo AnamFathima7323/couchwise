@@ -46,7 +46,7 @@ test("opens with saved keys, every country named, and the saved one chosen", asy
   const labels = p.optionLabels("region");
   assert.deepEqual(labels, [...labels].sort((a, b) => a.localeCompare(b)), "A to Z by name");
   assert.match(p.text("profiles"), /No profiles imported yet/);
-  assert.match(p.text("usage"), /OMDb lookups today: 0 of \d+\. Netflix catalogue: not loaded yet\./);
+  assert.match(p.text("usage"), /OMDb lookups today: 0 of \d+\. Catalogue: not loaded yet\./);
   assert.deepEqual(p.errors, []);
 });
 
@@ -74,7 +74,8 @@ test("saving working keys tests them and downloads the catalogue for the country
   assert.equal(catalogue.region, "AE");
   assert.equal(catalogue.items.length, F.COUNT);
   assert.match(p.text("build-status"), /\S/);
-  assert.match(p.text("usage"), new RegExp("Netflix catalogue: " + F.COUNT + " titles for AE"));
+  assert.match(p.text("usage"), new RegExp("Catalogue: " + F.COUNT + " titles on Netflix in AE"));
+  assert.deepEqual(settings.services, [F.NETFLIX], "Netflix is ticked to start with");
   assert.deepEqual(p.errors, []);
 });
 
@@ -190,7 +191,7 @@ test("data: refresh the catalogue, clear the cache, wipe everything", async () =
   assert.equal((await p.storage.get("catalogue")).catalogue.items.length, F.COUNT);
   await p.click(p.$("clear-cache"));
   await p.settle();
-  assert.match(p.text("data-status"), /^Cleared 3 cached entries\.$/, "two cached lookups and the catalogue");
+  assert.match(p.text("data-status"), /^Cleared 5 cached entries\.$/, "two cached lookups, the two lists of services and the catalogue");
   assert.equal((await p.storage.get("settings")).settings.tmdbKey, SETTINGS.tmdbKey, "keys are kept");
 
   p.dialogs.confirm = false;

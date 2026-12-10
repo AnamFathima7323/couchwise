@@ -4,7 +4,7 @@
 "use strict";
 const path = require("node:path");
 const C = require(path.join(__dirname, "..", "..", "extension", "src", "lib", "core.js"));
-const { TITLES } = require("./fixture.js");
+const { titlesOn, NETFLIX } = require("./fixture.js");
 
 // Written out by hand rather than asked of core.js, so a wrong language name (or "xx" listed
 // as a language) shows up as a difference instead of being agreed with.
@@ -20,12 +20,14 @@ function moodsOf(t) {
 }
 
 /**
- * view: {sort, mood, genre, lang, kind, minRating, hideWatched, ratingsWeight}
+ * view: {sort, service, mood, genre, lang, kind, minRating, hideWatched, ratingsWeight}
  * profile: a fixture profile or null. scored: true when every title's scores are loaded.
+ * services: the services ticked in settings (Netflix if left out).
  */
-function expected(view, profile, scored) {
+function expected(view, profile, scored, services) {
   const out = [];
-  for (const t of TITLES) {
+  for (const t of titlesOn(services || [NETFLIX])) {
+    if (view.service && !t.services.includes(Number(view.service))) continue;
     const kind = t.type === "tv" ? "series" : "movie";
     const languages = languageOf(t) ? [languageOf(t)] : [];
     const item = { genres: t.genres, languages, kind, moods: moodsOf(t) };
