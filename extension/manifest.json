@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Couchwise: Ratings and Picks",
   "short_name": "Couchwise",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "What is streaming on Netflix and your other services, with IMDb and Rotten Tomatoes scores, episode ratings, filters and picks.",
   "minimum_chrome_version": "116",
   "icons": {
