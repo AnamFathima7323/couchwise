@@ -35,19 +35,24 @@
     if (!imdbID && !C.norm(title)) return { found: false };
     const k = "omdb:" + (imdbID || C.norm(title) + "|" + (year || "") + "|" + (kind || ""));
     const hit = await A.cacheGet(k);
-    if (hit !== undefined) return hit;
+    // older versions could cache a same-named title from another year; look those up again
+    if (hit !== undefined && !(hit.found && !imdbID && !C.yearFits(hit.year, year, kind))) return hit;
 
     let j = null;
     if (imdbID) j = await A.omdb({ i: imdbID });
     else {
       const type = kind === "series" || kind === "movie" ? kind : "";
+      // a same-named title from another year is a different title: never show its scores
+      const fits = (x) => x && C.yearFits(x.Year, year, kind);
       j = await A.omdb({ t: title, type, y: kind === "movie" ? year : "" });
       if (!j && year && kind === "movie") j = await A.omdb({ t: title, type });
+      if (!fits(j)) j = null;
       if (!j) {
         const s = await A.omdb({ s: title, type });
         // only an exact title counts; a near miss would show another title's ratings
-        const best = ((s && s.Search) || []).find((h) => C.norm(h.Title) === C.norm(title));
+        const best = ((s && s.Search) || []).find((h) => C.norm(h.Title) === C.norm(title) && fits(h));
         if (best && C.isImdbId(best.imdbID)) j = await A.omdb({ i: best.imdbID });
+        if (!fits(j)) j = null;
       }
     }
     const value = j ? shapeOmdb(j) : { found: false };
@@ -118,6 +123,7 @@
         originalTitle: d.original_name || d.original_title || "",
         originalLanguage: d.original_language || "",
         year: (d.first_air_date || d.release_date || "").slice(0, 4),
+        genres: C.canonicalGenres((Array.isArray(d.genres) ? d.genres : []).map((g) => g && g.name).filter(Boolean)),
         overview: d.overview || "",
         poster: /^\/[\w.-]+$/.test(d.poster_path || "") ? d.poster_path : "",
         keywords: kw.map((x) => x.name).filter(Boolean).slice(0, 12),

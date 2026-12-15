@@ -70,7 +70,7 @@ test("a failed download keeps the old list, or says so when there is none", asyn
 test("controls: sorts, moods, genres and languages, with no 'xx' language", async () => {
   let p = await open(ready());
   assert.deepEqual(p.optionLabels("sort"), ["IMDb rating", "Rotten Tomatoes", "Popular now", "Newest"]);
-  assert.equal(p.$("sort").value, "rating", "IMDb rating is the default without a profile");
+  assert.equal(p.$("sort").value, "popular", "Popular now is the default without a profile: the whole list");
   assert.deepEqual(p.options("mood"), ["", "Light and funny", "Romantic", "Tense and gripping", "Emotional", "Mind-bending", "Real stories", "Comfort watch"]);
   const genres = p.options("genre").slice(1);
   assert.deepEqual(genres, [...genres].sort(), "genres A to Z");
@@ -389,19 +389,21 @@ test("clearing the cache on the settings page loads the catalogue again on an op
 
 test("Re-sort appears when new scores arrive on a score sort, and sorts by them", async () => {
   const O = require("./oracle.js");
-  const p = await open(ready());
-  assert.equal(p.$("sort").value, "rating");
+  const p = await open(ready({ profiles: F.PROFILES }));
+  assert.equal(p.$("sort").value, "match");
+  const on = [...p.$("profiles").querySelectorAll("button")].find((b) => b.classList.contains("on")).textContent;
+  const prof = Object.values(F.PROFILES).find((x) => x.name === on);
   assert.equal(p.$("resort").hidden, true, "nothing to re-sort before any score arrives");
   const before = p.keys();
   await p.scrollAll();
   assert.equal(p.$("resort").hidden, false, "offered once scores arrive");
   assert.deepEqual(p.keys(), before, "arriving scores alone never move cards");
-  // load the rest, then re-sort: the list now matches the real IMDb order
+  // load the rest, then re-sort: the list now matches the order with real IMDb ratings
   await p.click(p.$("more"));
   await p.scrollAll();
   await p.click(p.$("resort"));
-  const view = { sort: "rating", mood: "", genre: "", lang: "", kind: "", minRating: 0, hideWatched: true };
-  assert.deepEqual(p.keys(), O.expected(view, null, true).slice(0, 60));
+  const view = { sort: "match", mood: "", genre: "", lang: "", kind: "", minRating: 0, hideWatched: true, ratingsWeight: 25 };
+  assert.deepEqual(p.keys(), O.expected(view, prof, O.loadedKeys(p.storage.data)).slice(0, p.keys().length));
   assert.equal(p.$("resort").hidden, true, "gone after re-sorting");
   // not offered on sorts that do not use scores
   const q = await open(ready());

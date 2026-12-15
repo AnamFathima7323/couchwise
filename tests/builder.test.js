@@ -136,6 +136,9 @@ test("profiles expire before TMDB's six-month limit; the history stays for a reb
   assert.deepEqual(plain(await B.staleProfiles(now)), []);
   // the oldest cached TMDB answer in a profile (30 days) plus the catalogue (3 days) stays under six months
   assert.ok(B.PROFILE_MAX_AGE + 33 * 86400000 < 180 * 86400000);
+  // My list's details can come from a lookup cached 14 days: the limit leaves room for that
+  assert.ok(B.WATCHLIST_MAX_AGE + 14 * 86400000 < 180 * 86400000);
+  assert.ok(B.WATCHLIST_REFRESH < B.WATCHLIST_MAX_AGE);
 });
 
 test("catalogue items keep a safe poster path only", async () => {

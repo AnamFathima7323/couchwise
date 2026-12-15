@@ -48,7 +48,7 @@ test("lookup falls back to search for exact titles only, and remembers misses", 
     const p = u.searchParams;
     if (p.get("s") === "Thing") return { Response: "True", Search: [{ Title: "Other", imdbID: "tt0000001" }, { Title: "thing", imdbID: "tt0000003" }] };
     if (p.get("s")) return { Response: "True", Search: [{ Title: "Something Else Entirely", imdbID: "tt0000009" }] };
-    if (p.get("i") === "tt0000003") return omdbTitle({ Title: "Thing", imdbID: "tt0000003", Type: "movie", Ratings: [] });
+    if (p.get("i") === "tt0000003") return omdbTitle({ Title: "Thing", Year: "2020", imdbID: "tt0000003", Type: "movie", Ratings: [] });
     return { Response: "False", Error: "Movie not found!" };
   });
   const r = await L.lookup({ title: "Thing", year: "2020", kind: "movie" });
@@ -59,6 +59,27 @@ test("lookup falls back to search for exact titles only, and remembers misses", 
   const before = fetch.calls.length;
   await L.lookup({ title: "Unrelated" });
   assert.equal(fetch.calls.length, before);
+});
+
+test("lookup by name never returns a same-named title from another year", async () => {
+  const { L, fetch } = setup((u) => {
+    const p = u.searchParams;
+    if (p.get("t") === "Bad Day" && !p.get("y")) return omdbTitle({ Title: "Bad Day", Year: "2008", Type: "movie", imdbID: "tt1000001", Genre: "Crime, Thriller" });
+    if (p.get("s") === "Bad Day") return { Response: "True", Search: [{ Title: "Bad Day", Year: "2008", imdbID: "tt1000001" }, { Title: "Bad Day", Year: "2026", imdbID: "tt1000003" }] };
+    if (p.get("i") === "tt1000003") return omdbTitle({ Title: "Bad Day", Year: "2026", Type: "movie", imdbID: "tt1000003", Genre: "Comedy, Family" });
+    return { Response: "False", Error: "Movie not found!" };
+  });
+  const r = await L.lookup({ title: "Bad Day", year: "2026", kind: "movie" });
+  assert.equal(r.imdbID, "tt1000003", "the search hit from the right year");
+  assert.ok(!fetch.calls.some((c) => c.url.searchParams.get("i") === "tt1000001"), "the 2008 film is never fetched");
+  assert.equal((await L.lookup({ title: "Bad Day", year: "2019", kind: "movie" })).found, false);
+});
+
+test("a wrong-year answer cached by an older version is looked up again", async () => {
+  const stale = { found: true, imdbID: "tt1000001", title: "Bad Day", year: "2008", kind: "movie", genres: ["Crime"] };
+  const { L, fetch } = setup(() => ({ Response: "False", Error: "Movie not found!" }), { "c:omdb:bad day|2026|movie": { v: stale, exp: Date.now() + 86400000 } });
+  assert.equal((await L.lookup({ title: "Bad Day", year: "2026", kind: "movie" })).found, false);
+  assert.ok(fetch.calls.length > 0, "it asked OMDb again");
 });
 
 test("lookup reports a missing key as an error with a code", async () => {
@@ -95,7 +116,7 @@ test("episodes keep IMDb data when TMDB fails", async () => {
 test("details: TMDB's own tags, review count, ids; nothing derived from review text", async () => {
   const { L, fetch } = setup((u) => {
     if (u.pathname === "/3/tv/70523") return {
-      id: 70523, name: "Dark", original_name: "Dark", original_language: "de", first_air_date: "2017-12-01", overview: "A child goes missing.",
+      id: 70523, name: "Dark", original_name: "Dark", original_language: "de", first_air_date: "2017-12-01", genres: [{ id: 18, name: "Drama" }, { id: 9648, name: "Mystery" }], overview: "A child goes missing.",
       poster_path: "/p.jpg", number_of_seasons: 3,
       keywords: { results: [{ name: "time travel" }, { name: "small town" }] },
       external_ids: { imdb_id: "tt5753856" },
@@ -105,7 +126,7 @@ test("details: TMDB's own tags, review count, ids; nothing derived from review t
   });
   const d = await L.details({ key: "tv:70523" });
   assert.deepEqual(plain(d), {
-    key: "tv:70523", type: "tv", id: 70523, title: "Dark", originalTitle: "Dark", originalLanguage: "de", year: "2017",
+    key: "tv:70523", type: "tv", id: 70523, title: "Dark", originalTitle: "Dark", originalLanguage: "de", year: "2017", genres: ["Drama", "Mystery"],
     overview: "A child goes missing.", poster: "/p.jpg", keywords: ["time travel", "small town"], reviewCount: 12, imdbID: "tt5753856", seasons: 3
   });
   await L.details({ key: "tv:70523" });

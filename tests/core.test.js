@@ -263,3 +263,36 @@ test("downloaded history: episodes group into shows, films stay whole", () => {
     "Sampled Show": "series 1"
   });
 });
+
+test("yearFits compares OMDb's first year with TMDB's year", () => {
+  assert.equal(C.yearFits("2008", "2026", "movie"), false);
+  assert.equal(C.yearFits("2025", "2026", "movie"), true);
+  assert.equal(C.yearFits("2017\u20132020", "2017", "series"), true);
+  assert.equal(C.yearFits("2017\u20132020", "2018", "series"), true, "TMDB and IMDb can differ by a year");
+  assert.equal(C.yearFits("2017\u20132020", "2020", "series"), false, "TMDB's year for a show is its first season's");
+  assert.equal(C.yearFits("2019\u2013", "2019", "series"), true);
+  // seen live in the UAE catalogue: a 2026 show named Gift and OMDb's Gift (1997-)
+  assert.equal(C.yearFits("1997\u2013", "2026", "series"), false, "a show running since 1997 is not a new show of that name");
+  assert.equal(C.yearFits("2019-", "2026", "series"), false);
+  assert.equal(C.yearFits("2019", "2026", "series"), false);
+  assert.equal(C.yearFits("2008", "", "movie"), true);
+  assert.equal(C.yearFits("N/A", "2026", "movie"), true);
+});
+
+test("yearBounds and yearIn: any, recent, decade and custom ranges", () => {
+  assert.equal(C.yearBounds("", "", "", 2026), null);
+  assert.deepEqual(C.yearBounds("recent:1", "", "", 2026), [2026, 2026]);
+  assert.deepEqual(C.yearBounds("recent:5", "", "", 2026), [2022, 2026]);
+  assert.deepEqual(C.yearBounds("decade:1990", "", "", 2026), [1990, 1999]);
+  assert.deepEqual(C.yearBounds("custom", "2010", "2015", 2026), [2010, 2015]);
+  assert.deepEqual(C.yearBounds("custom", "2015", "2010", 2026), [2010, 2015], "a reversed range is swapped");
+  assert.deepEqual(C.yearBounds("custom", "2012", "2012", 2026), [2012, 2012], "one year");
+  assert.deepEqual(C.yearBounds("custom", "2010", "", 2026), [2010, Infinity]);
+  assert.deepEqual(C.yearBounds("custom", "", "1999", 2026), [-Infinity, 1999]);
+  assert.equal(C.yearBounds("custom", "", "", 2026), null);
+  assert.equal(C.yearBounds("decade:x", "", "", 2026), null);
+  assert.equal(C.yearIn("1995", [1990, 1999]), true);
+  assert.equal(C.yearIn("2000", [1990, 1999]), false);
+  assert.equal(C.yearIn("", [1990, 1999]), false, "no year: left out once a year is chosen");
+  assert.equal(C.yearIn("", null), true);
+});

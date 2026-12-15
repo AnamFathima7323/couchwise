@@ -25,12 +25,18 @@
     <div class="layout">
       <aside class="filters" aria-label="Filters">
         <button id="surprise" class="btn surprise" type="button">Surprise me</button>
+        <button id="myList" class="btn quiet mylist" type="button" aria-pressed="false">&#9825; My list</button>
         <label>Sort <select id="sort"></select></label>
         <button id="resort" class="linkbtn" type="button" hidden>New scores loaded. Re-sort</button>
         <label id="service-wrap" hidden>Service <select id="service"></select></label>
         <label>Mood <select id="mood"></select></label>
         <label>Genre <select id="genre"></select></label>
         <label>Language <select id="lang"></select></label>
+        <label>Year <select id="years"></select></label>
+        <div id="year-range" class="year-range" hidden>
+          <label>From <input id="yearFrom" type="number" min="1900" max="2100" step="1" inputmode="numeric" placeholder="Any" /></label>
+          <label>To <input id="yearTo" type="number" min="1900" max="2100" step="1" inputmode="numeric" placeholder="Any" /></label>
+        </div>
         <label>Type
           <select id="kind">
             <option value="">Shows and films</option>
@@ -54,13 +60,15 @@
           <input id="ratingsWeight" type="range" min="0" max="100" step="5" aria-label="Balance between my taste and public ratings" aria-describedby="slider-hint" />
           <p id="slider-hint" class="muted small">Left: what fits your taste, whatever critics say. Right: what is highly rated.</p>
         </div>
-        <p class="muted small">Ratings fill in as titles scroll into view. Until then a title shows TMDB's viewer rating.</p>
+        <p class="muted small">Ratings fill in as titles scroll into view. Until then a title shows TMDB's viewer rating. The IMDb and Rotten Tomatoes sorts list only titles with that score.</p>
       </aside>
 
       <main>
         <div id="summary" class="muted"></div>
         <div id="list" class="grid"></div>
         <button id="more" class="btn wide" type="button" hidden>Show more</button>
+        <p id="checkNote" class="muted small check-note" role="status" hidden></p>
+        <button id="checkMore" class="btn quiet wide" type="button" hidden></button>
       </main>
     </div>
 

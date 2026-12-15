@@ -44,7 +44,13 @@
   let rankContext = "";
   let rankStale = false; // scores arrived after the sort values were worked out: offer "Re-sort"
   const SCORE_SORTS = ["rating", "rt", "match"];
-  const view = { profileId: "", sort: "match", service: "", genre: "", lang: "", mood: "", kind: "", minRating: 0, hideWatched: true, ratingsWeight: 25, limit: PAGE };
+  const view = { profileId: "", sort: "match", service: "", genre: "", lang: "", mood: "", kind: "", years: "", yearFrom: "", yearTo: "", minRating: 0, hideWatched: true, ratingsWeight: 25, listOnly: false, limit: PAGE };
+  // titles saved with the heart: key -> {t, o, y, g, l, i, at, u}, enough to show them even after
+  // they leave the catalogue. at: when saved. u: when the TMDB details in it were last fetched;
+  // TMDB's terms allow keeping them six months, so they are refreshed before then, and dropped
+  // (keeping only the key) if they cannot be
+  let watchlist = {};
+  const thisYear = () => new Date().getFullYear();
 
   function indexCatalogue(stored) {
     const raw = B.upgradeCatalogue(stored); // one saved before services existed is Netflix's
@@ -83,15 +89,20 @@
   async function loadState() {
     await B.expireProfiles(); // TMDB data is kept for at most six months
     settings = await A.getSettings();
-    const got = await chrome.storage.local.get(["profiles", "catalogue", "appView"]);
+    const got = await chrome.storage.local.get(["profiles", "catalogue", "appView", "watchlist"]);
     profiles = got.profiles || {};
+    watchlist = cleanWatchlist(got.watchlist);
     for (const p of Object.values(profiles)) p.recIndex = Object.fromEntries((p.recs || []).map((r) => [r.key, r]));
     catalogue = indexCatalogue(got.catalogue);
     rankContext = ""; // profiles, settings or the catalogue changed: work the sort values out again
     await preloadScores();
+    const listSort = view.listOnly && view.sort === "saved"; // a reload while in My list keeps its sort
     Object.assign(view, pick(got.appView || {}, ["profileId", "sort", "hideWatched", "ratingsWeight"]));
     if (!profiles[view.profileId]) view.profileId = Object.keys(profiles)[0] || "";
-    if (!view.profileId && view.sort === "match") view.sort = "rating";
+    if (view.sort === "saved") view.sort = "match"; // only offered in My list
+    if (!view.profileId && view.sort === "match") view.sort = "popular"; // the whole list; the IMDb and RT sorts show only titles checked so far
+    outsideSort = view.sort;
+    if (listSort) view.sort = "saved";
   }
 
   /** Scores looked up on an earlier visit (kept two weeks), so sorting by them works from the start. */
@@ -105,8 +116,136 @@
 
   const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
 
+  // ---------- watchlist ----------
+
+  function cleanWatchlist(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object") return out;
+    for (const [k, v] of Object.entries(raw)) if (/^(movie|tv):\d+$/.test(k) && v && typeof v === "object") out[k] = v;
+    return out;
+  }
+
+  const isSaved = (it) => Object.prototype.hasOwnProperty.call(watchlist, it.key);
+
+  /** The saved titles, as catalogue items where they are on the services, else from what was saved. */
+  function savedItems() {
+    return Object.entries(watchlist)
+      .sort((a, b) => (b[1].at || 0) - (a[1].at || 0))
+      .map(([key, w]) => {
+        const known = catalogue.byKey.get(key);
+        if (known) return known;
+        const lang = typeof w.l === "string" ? w.l : "";
+        return {
+          key,
+          title: String(w.t || "Saved title"),
+          original: String(w.o || ""),
+          year: String(w.y || ""),
+          kind: key.startsWith("tv:") ? "series" : "movie",
+          genres: Array.isArray(w.g) ? w.g.map(String) : [],
+          langCode: lang,
+          languages: [C.languageName(lang)].filter(Boolean),
+          tmdbVote: null,
+          popularity: 0,
+          poster: /^\/[\w.-]+$/.test(w.i || "") ? w.i : "",
+          normTitle: C.norm(w.t),
+          services: [],
+          onService: false
+        };
+      });
+  }
+
+  // what this page wrote to "watchlist", until Chrome reports each write back as a storage
+  // change; an older write reported after a newer one must not undo the newer one
+  const ownWrites = [];
+  // Chrome hands stored objects back with their keys in A-Z order: compare that way
+  const sortKeys = (v) => (Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v);
+  const stable = (v) => JSON.stringify(sortKeys(v === undefined ? {} : v));
+  function writeWatchlist() {
+    ownWrites.push(stable(watchlist));
+    if (ownWrites.length > 20) ownWrites.shift();
+    return chrome.storage.local.set({ watchlist });
+  }
+
+  async function toggleSaved(it) {
+    if (isSaved(it)) delete watchlist[it.key];
+    else watchlist[it.key] = { ...detailsOf(it), at: Date.now() };
+    await writeWatchlist();
+    for (const b of document.querySelectorAll('.heart[data-key="' + CSS.escape(it.key) + '"], .save-btn')) {
+      if (b.dataset.key === it.key) paintHeart(b, it);
+    }
+    updateListButton();
+  }
+
+  /** The TMDB details My list keeps for a title, stamped with when they were fetched. */
+  function detailsOf(it, when) {
+    const at = it.onService && catalogue.at ? catalogue.at : Date.now(); // a catalogue title's details are as old as the catalogue
+    return { t: it.title, o: it.original || "", y: it.year || "", g: it.genres || [], l: it.langCode || "", i: it.poster || "", u: when || at };
+  }
+
+  /**
+   * Keeps My list's TMDB details younger than six months: titles still on your services take the
+   * catalogue's details; others are looked up again after four months; any still older than the
+   * limit keep only their key, and show as "Saved title" until a lookup works.
+   */
+  async function refreshWatchlist() {
+    const now = Date.now();
+    let changed = false;
+    for (const [key, w] of Object.entries(watchlist)) {
+      const known = catalogue.byKey.get(key);
+      if (known) {
+        const fresh = detailsOf(known);
+        if (fresh.u > (w.u || 0)) {
+          watchlist[key] = { ...fresh, at: w.at };
+          changed = true;
+        }
+        continue;
+      }
+      if (now - (w.u || 0) < B.WATCHLIST_REFRESH) continue;
+      let d = null;
+      if (settings.tmdbKey)
+        try {
+          d = await L.details({ key });
+        } catch (_) {
+          // offline or no key: tried again next visit
+        }
+      if (!Object.prototype.hasOwnProperty.call(watchlist, key)) continue; // taken off the list while TMDB answered
+      if (d && d.title) {
+        watchlist[key] = { t: d.title, o: d.originalTitle, y: d.year, g: d.genres || [], l: d.originalLanguage, i: d.poster, u: now, at: w.at };
+        changed = true;
+      } else if (now - (w.u || 0) >= B.WATCHLIST_MAX_AGE && w.t !== undefined) {
+        watchlist[key] = { at: w.at, u: 0 };
+        changed = true;
+      }
+    }
+    if (!changed) return false;
+    await writeWatchlist();
+    return true;
+  }
+
+  function paintHeart(b, it) {
+    const on = isSaved(it);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    if (b.classList.contains("heart")) {
+      b.textContent = on ? "\u2665" : "\u2661";
+      b.setAttribute("aria-label", "Save " + it.title + " to My list"); // aria-pressed says whether it is saved; a toggle's name stays the same
+      b.title = on ? "Saved to My list" : "Save to My list";
+    } else b.textContent = on ? "\u2665 Saved" : "\u2661 Save to My list";
+  }
+
+  function updateListButton() {
+    const n = Object.keys(watchlist).length;
+    const b = $("myList");
+    b.textContent = (view.listOnly ? "\u2665" : "\u2661") + " My list" + (n ? " (" + n + ")" : "");
+    b.setAttribute("aria-pressed", view.listOnly ? "true" : "false");
+  }
+
+  let outsideSort = "rating"; // the sort chosen for the full list, kept while My list sorts by "Recently saved"
+
   function saveView() {
-    chrome.storage.local.set({ appView: pick(view, ["profileId", "sort", "hideWatched", "ratingsWeight"]) });
+    if (view.sort !== "saved") outsideSort = view.sort;
+    const keep = pick(view, ["profileId", "sort", "hideWatched", "ratingsWeight"]);
+    keep.sort = outsideSort; // My list's own sort is not kept for the next visit
+    chrome.storage.local.set({ appView: keep });
   }
 
   // ---------- notices ----------
@@ -189,7 +328,7 @@
           p.name
         )
       );
-    fillSelect($("sort"), [...(prof ? [["match", "Best for " + prof.name]] : []), ["rating", "IMDb rating"], ["rt", "Rotten Tomatoes"], ["popular", "Popular now"], ["newest", "Newest"]], view.sort);
+    fillSelect($("sort"), [...(prof ? [["match", "Best for " + prof.name]] : []), ["rating", "IMDb rating"], ["rt", "Rotten Tomatoes"], ["popular", "Popular now"], ["newest", "Newest"], ...(view.listOnly ? [["saved", "Recently saved"]] : [])], view.sort);
     const many = catalogue.services.length > 1;
     $("service-wrap").hidden = !many;
     if (!many || !catalogue.services.includes(Number(view.service))) view.service = "";
@@ -197,6 +336,12 @@
     fillSelect($("mood"), [["", "Any mood"], ...Object.keys(C.MOODS).map((m) => [m, m])], view.mood);
     fillSelect($("genre"), [["", "Any genre"], ...catalogue.genres.map((g) => [g, g])], view.genre);
     fillSelect($("lang"), [["", "Any language"], ...catalogue.languages.map((l) => [l, l])], view.lang);
+    const years = yearChoices();
+    if (!years.some(([v]) => v === view.years)) view.years = ""; // a decade the catalogue no longer has
+    fillSelect($("years"), years, view.years);
+    $("year-range").hidden = view.years !== "custom";
+    $("yearFrom").value = view.yearFrom;
+    $("yearTo").value = view.yearTo;
     $("kind").value = view.kind;
     $("minRating").value = String(view.minRating);
     $("hideWatched").checked = view.hideWatched;
@@ -204,32 +349,55 @@
     $("ratingsWeight").value = String(view.ratingsWeight);
   }
 
+  /** Any year, this year, the last 5 years, each decade with titles in it (newest first), or a range. */
+  function yearChoices() {
+    const now = thisYear();
+    const decades = [...new Set(catalogue.pool.map((x) => parseInt(x.year, 10)).filter((y) => y > 1800).map((y) => y - (y % 10)))].sort((a, b) => b - a);
+    return [["", "Any year"], ["recent:1", "This year (" + now + ")"], ["recent:5", "Last 5 years"], ...decades.map((d) => ["decade:" + d, d + "s"]), ["custom", "Pick years..."]];
+  }
+
   function watchedBy(prof, it) {
     if (!prof) return 0;
     return (prof.watched && prof.watched[it.key]) || (prof.watchedTitles && prof.watchedTitles[it.normTitle]) || 0;
   }
+
+  /** The IMDb and Rotten Tomatoes sorts list only titles with that score (not during a search). */
+  const scoreSortOn = () => !searchItems && (view.sort === "rating" || view.sort === "rt");
 
   function bestRating(it) {
     const s = scores.get(it.key);
     return s && s.imdb != null ? s.imdb : it.tmdbVote;
   }
 
-  function filtered() {
+  /** all: every title the filters let through, whatever the sort, unsorted (for Surprise me). */
+  function filtered(all) {
     const prof = profiles[view.profileId];
-    const source = searchItems || catalogue.pool;
+    const source = searchItems || (view.listOnly ? savedItems() : catalogue.pool);
+    const years = C.yearBounds(view.years, view.yearFrom, view.yearTo, thisYear());
+    const byScore = scoreSortOn() && !all;
+    const unchecked = [];
     const out = [];
     for (const it of source) {
+      if (!C.yearIn(it.year, years)) continue;
       if (view.service && !(it.services || []).includes(Number(view.service))) continue;
       if (view.kind && it.kind !== view.kind) continue;
       if (view.genre && !it.genres.includes(view.genre)) continue;
       if (view.lang && !it.languages.includes(view.lang)) continue;
       if (view.mood && !C.moodMatches(view.mood, it)) continue;
+      // sorting by IMDb or Rotten Tomatoes shows only titles with that score: ones not looked up
+      // yet wait in "unchecked" for checkScores, and ones found without it are left out
+      const known = scores.get(it.key);
+      if (byScore) {
+        if (!known) {
+          // not held to the minimum rating yet: its IMDb rating may pass where TMDB's does not
+          if (!(view.hideWatched && watchedBy(prof, it))) unchecked.push(it);
+          continue;
+        }
+        if (view.sort === "rating" && known.imdb == null) continue;
+        if (view.sort === "rt" && known.rt == null) continue;
+      }
       const r = bestRating(it);
       if (view.minRating && (r == null || r < view.minRating)) continue;
-      // sorting by IMDb or Rotten Tomatoes leaves out titles looked up and found to have no such score
-      const known = scores.get(it.key);
-      if (!searchItems && known && view.sort === "rating" && known.imdb == null) continue;
-      if (!searchItems && known && view.sort === "rt" && known.rt == null) continue;
       if (view.hideWatched && !searchItems && watchedBy(prof, it)) continue;
       // a title the profile has watched gets no match score: the % is a guess for unseen titles
       const seen = watchedBy(prof, it);
@@ -237,7 +405,9 @@
       // watched titles (shown when "Hide watched" is off) sort below everything unseen
       out.push({ it, r, m, s: m.watched ? -1 : C.rankScore(m.pct / 100, r, m.rec, view.ratingsWeight) });
     }
-    if (searchItems) return out; // keep TMDB's relevance order for searches
+    out.unchecked = unchecked;
+    if (searchItems || all) return out; // keep TMDB's relevance order for searches
+    if (view.listOnly && view.sort === "saved") return out; // newest saved first, as savedItems lists them
     const context = [view.sort, view.profileId, view.ratingsWeight, catalogue.at].join("|");
     if (context !== rankContext) {
       rankContext = context;
@@ -306,17 +476,120 @@
         el("div", { class: "poster" }, x.it.poster ? el("img", { src: posterUrl(x.it.poster, "w185"), alt: "", loading: "lazy" }) : el("span", { class: "noposter", text: x.it.title })),
         el("div", { class: "card-body" }, el("div", { class: "card-title", text: x.it.title }), el("div", { class: "muted small", text: [x.it.year, x.it.kind === "series" ? "Show" : "Film", x.it.languages[0]].filter(Boolean).join(" · ") }), el("div", { class: "pills" }, pillsFor(x.it, x.m, prof)), x.m.why ? el("div", { class: "muted small why", text: "Because you watched " + x.m.why }) : null)
       );
-      box.append(card);
+      const heart = el("button", { type: "button", class: "heart", "data-key": x.it.key, onclick: () => heartClicked(x.it) });
+      paintHeart(heart, x.it);
+      box.append(el("div", { class: "card-wrap" }, card, heart));
       if (!scores.has(x.it.key) && settings.omdbKey && settings.tmdbKey) cardObserver.observe(card);
     }
     // with the Service filter on, the count is of that service's titles: name it alone
     const where = catalogue.region ? " on " + (view.service ? serviceName(Number(view.service)) : servicesLabel()) + " (" + catalogue.region + ")" : "";
-    $("summary").textContent = searchItems ? list.length + " results for “" + $("search").value.trim() + "”" : list.length.toLocaleString() + " titles" + where;
+    if (searchItems) $("summary").textContent = list.length + " results for “" + $("search").value.trim() + "”";
+    else if (view.listOnly) {
+      const n = Object.keys(watchlist).length;
+      $("summary").textContent = n === list.length ? n + " saved title" + (n === 1 ? "" : "s") : list.length + " of " + n + " saved titles";
+      if (!n) box.append(el("p", { class: "muted empty", text: "Nothing saved yet. Tap the heart on any title to keep it here for later." }));
+      else if (!list.length) box.append(el("p", { class: "muted empty", text: "None of your saved titles match these filters." }));
+    } else $("summary").textContent = list.length.toLocaleString() + " titles" + where;
     $("more").hidden = list.length <= shown.length;
+    lastUnchecked = list.unchecked || [];
+    updateCheckButton(list.length);
     updateFilterButtons();
+    // too few titles with the score to fill a page: look some up without being asked, within a budget
+    if (scoreSortOn() && list.length < PAGE && lastUnchecked.length && autoBatchesLeft() > 0 && !checking) checkScores(true);
   }
 
-  const filtersOn = () => !!(view.service || view.mood || view.genre || view.lang || view.kind || view.minRating);
+  // ---------- checking scores for the IMDb and Rotten Tomatoes sorts ----------
+
+  const CHECK_BATCH = 40;
+  const AUTO_BATCHES = 3; // at most 120 lookups a sort or filter change makes on its own
+  let lastUnchecked = [];
+  let checking = false;
+  let checkStopped = ""; // "limit" or "auth": the OMDb key hit its daily limit or was refused
+  let autoContext = "";
+  let autoBatches = 0;
+
+  function autoBatchesLeft() {
+    const context = [view.sort, view.service, view.mood, view.genre, view.lang, view.kind, view.years, view.yearFrom, view.yearTo, view.minRating, view.hideWatched, view.listOnly, view.profileId].join("|");
+    if (context !== autoContext) {
+      autoContext = context;
+      autoBatches = 0;
+    }
+    return settings.omdbKey && settings.tmdbKey && !checkStopped ? AUTO_BATCHES - autoBatches : 0;
+  }
+
+  function updateCheckButton() {
+    const b = $("checkMore");
+    const n = lastUnchecked.length;
+    const which = view.sort === "rt" ? "a Rotten Tomatoes score" : "an IMDb rating";
+    const note = $("checkNote");
+    if (!scoreSortOn() || !n) {
+      b.hidden = true;
+      note.hidden = !scoreSortOn() || !!n;
+      note.textContent = "Every title here has been checked for " + which + ".";
+      if (scoreSortOn() && !settings.omdbKey) note.textContent = "Add your OMDb key in Settings to sort by IMDb or Rotten Tomatoes.";
+      return;
+    }
+    note.hidden = false;
+    note.textContent = n.toLocaleString() + " more title" + (n === 1 ? " has" : "s have") + " not been checked for " + which + " yet." + (checkStopped === "limit" ? " The OMDb key's daily limit was reached; try again tomorrow." : checkStopped ? " The OMDb key was refused; check it in Settings." : "");
+    if (!settings.omdbKey) note.textContent = "Add your OMDb key in Settings to sort by IMDb or Rotten Tomatoes.";
+    b.hidden = !settings.omdbKey || !settings.tmdbKey || checkStopped;
+    b.disabled = checking;
+    b.textContent = checking ? "Checking scores..." : "Check " + Math.min(CHECK_BATCH, n) + " more titles";
+  }
+
+  /**
+   * Looks up scores for the most popular titles not checked yet (under the filters as set), then
+   * re-sorts so the ones with the score take their place. auto: started by the page, not a click.
+   */
+  async function checkScores(auto) {
+    if (checking || !lastUnchecked.length || !settings.omdbKey || !settings.tmdbKey) return;
+    if (auto) autoBatches++;
+    // taken before the button is disabled: Chrome moves focus off a disabled button
+    const focusOnButton = document.activeElement === $("checkMore");
+    checking = true;
+    updateCheckButton();
+    const batch = lastUnchecked.slice().sort((a, b) => b.popularity - a.popularity || (a.key < b.key ? -1 : 1)).slice(0, CHECK_BATCH);
+    const queue = batch.map((it) => it.key);
+    let failed = 0;
+    const worker = async () => {
+      while (queue.length && !checkStopped) {
+        const r = await fillScores(queue.shift());
+        if (r === "limit" || r === "auth") checkStopped = r;
+        else if (r === "error") failed++;
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: 6 }, worker));
+    } finally {
+      checking = false;
+    }
+    // half the lookups or more failed (network down, OMDb busy): the next batch would retry the
+    // same titles, so stop checking on its own and leave it to the button
+    if (failed && failed * 2 >= batch.length) autoBatches = AUTO_BATCHES;
+    if (!scoreSortOn()) return updateCheckButton();
+    rankContext = ""; // the new titles take their places by score
+    renderList();
+    if (focusOnButton && (document.activeElement === $("checkMore") || document.activeElement === document.body)) ($("checkMore").hidden ? $("sort") : $("checkMore")).focus();
+  }
+
+  const filtersOn = () => !!(view.service || view.mood || view.genre || view.lang || view.kind || view.minRating || C.yearBounds(view.years, view.yearFrom, view.yearTo, thisYear()));
+
+  /** In My list, a title taken off the list leaves it: keep focus on the next heart, or the list button. */
+  async function heartClicked(it) {
+    const leaving = view.listOnly && !searchItems && isSaved(it);
+    let next = null;
+    if (leaving) {
+      const hearts = [...$("list").querySelectorAll(".heart")];
+      const i = hearts.findIndex((h) => h.dataset.key === it.key);
+      next = (hearts[i + 1] || hearts[i - 1] || null) && (hearts[i + 1] || hearts[i - 1]).dataset.key;
+    }
+    await toggleSaved(it);
+    if (leaving) {
+      renderList();
+      const h = next && $("list").querySelector('.heart[data-key="' + CSS.escape(next) + '"]');
+      (h || $("myList")).focus();
+    }
+  }
 
   const serviceName = (id) => catalogue.names[id] || (id === B.NETFLIX ? "Netflix" : "Service " + id);
 
@@ -353,17 +626,18 @@
       scores.set(key, r && r.found ? { imdb: r.imdb, rt: r.rt } : { imdb: null, rt: null });
       scoreArrived(key);
     } catch (e) {
-      if (e && (e.code === "limit" || e.code === "auth") && !warnedLimit) {
+      const stop = e && (e.code === "limit" || e.code === "auth");
+      if (stop && !warnedLimit) {
         warnedLimit = true;
         notice([e.message + ". ", settingsLink()], "warn");
       }
-      return; // not stored, so it can try again later
+      return stop ? e.code : "error"; // not stored, so it can try again later
     } finally {
       filling.delete(key);
     }
     // Redraw only this card's pills; re-sorting while scrolling would make cards jump.
     const card = $("list").querySelector('.card[data-key="' + CSS.escape(key) + '"] .pills');
-    const it = (searchItems && searchItems.find((x) => x.key === key)) || catalogue.byKey.get(key);
+    const it = (searchItems && searchItems.find((x) => x.key === key)) || catalogue.byKey.get(key) || (view.listOnly && savedItems().find((x) => x.key === key));
     if (card && it) card.replaceChildren(...pillsFor(it, shownMatch.get(key) || { pct: 0 }, profiles[view.profileId]));
   }
 
@@ -388,6 +662,7 @@
       return;
     }
     if (!settings.tmdbKey) return notice(["Add your TMDB key to search. ", settingsLink()], "warn");
+    if (view.listOnly) setListOnly(false, true);
     if ($("notice").classList.contains("error")) notice(null);
     $("summary").textContent = "Searching...";
     try {
@@ -437,7 +712,8 @@
     $("detail-backdrop").hidden = true;
     detailToken++;
     // the card may have been redrawn while the details were open; find it again by key
-    const back = lastFocus && lastFocus.isConnected && lastFocus !== document.body ? lastFocus : $("list").querySelector('.card[data-key="' + CSS.escape(lastKey) + '"]') || $("search");
+    // a title taken off My list from its details has left the list: go back to the My list button
+    const back = lastFocus && lastFocus.isConnected && lastFocus !== document.body ? lastFocus : $("list").querySelector('.card[data-key="' + CSS.escape(lastKey) + '"]') || (view.listOnly ? $("myList") : $("search"));
     back.focus();
   }
 
@@ -481,7 +757,9 @@
     searchItems = null; // pick from the catalogue, not from search results
     let list;
     try {
-      list = filtered().filter((x) => !x.m.watched && x.it.onService);
+      // every title the filters let through, also under the IMDb and RT sorts, which list only
+      // the titles already checked
+      list = filtered(true).filter((x) => !x.m.watched && x.it.onService);
     } finally {
       searchItems = saved;
     }
@@ -525,7 +803,7 @@
   function surprise() {
     const x = surprisePick();
     if (!x) {
-      notice("Nothing to suggest with these filters. Clear some filters and try again.", "info");
+      notice(view.listOnly ? "Nothing in My list to suggest with these filters: it needs a title on your services you have not watched." : "Nothing to suggest with these filters. Clear some filters and try again.", "info");
       return;
     }
     openDetail(x.it, whyWatch(x));
@@ -569,6 +847,11 @@
           "div",
           { class: "actions" },
           ...watchLinks(it, type, id),
+          (() => {
+            const b = el("button", { type: "button", class: "btn quiet save-btn", "data-key": it.key, onclick: () => toggleSaved(it).then(() => !view.listOnly || renderList()) });
+            paintHeart(b, it);
+            return b;
+          })(),
           el("a", { class: "btn quiet", href: "https://www.themoviedb.org/" + type + "/" + id, target: "_blank", rel: "noopener noreferrer" }, "TMDB page"),
           why ? el("button", { type: "button", class: "btn quiet", id: "surprise-again", onclick: surprise }, "Another one") : null
         )
@@ -697,6 +980,21 @@
 
   // ---------- wiring ----------
 
+  /** Switches between everything on your services and My list. quiet: no re-render (the caller does it). */
+  function setListOnly(on, quiet) {
+    view.listOnly = on;
+    if (!on && view.sort === "saved") view.sort = outsideSort === "match" && !profiles[view.profileId] ? "popular" : outsideSort;
+    view.limit = PAGE;
+    updateListButton();
+    if (quiet) return renderControls();
+    if (on) {
+      $("search").value = "";
+      searchItems = null;
+    }
+    renderControls();
+    renderList();
+  }
+
   function onFilter(id, key, parse) {
     $(id).addEventListener("change", (e) => {
       view[key] = parse ? parse(e.target) : e.target.value;
@@ -708,6 +1006,7 @@
 
   async function init() {
     await loadState();
+    updateListButton();
     renderControls();
     renderList();
     onFilter("sort", "sort");
@@ -716,6 +1015,20 @@
     onFilter("genre", "genre");
     onFilter("lang", "lang");
     onFilter("kind", "kind");
+    onFilter("years", "years");
+    $("years").addEventListener("change", () => {
+      $("year-range").hidden = view.years !== "custom";
+      if (view.years === "custom") $("yearFrom").focus();
+    });
+    for (const id of ["yearFrom", "yearTo"])
+      $(id).addEventListener("change", (e) => {
+        const y = parseInt(e.target.value, 10);
+        view[id] = y >= 1900 && y <= 2100 ? String(y) : ""; // the boxes' own min and max
+        e.target.value = view[id];
+        view.limit = PAGE;
+        renderList();
+      });
+    $("myList").addEventListener("click", () => setListOnly(!view.listOnly));
     onFilter("minRating", "minRating", (t) => parseFloat(t.value) || 0);
     onFilter("hideWatched", "hideWatched", (t) => t.checked);
     onFilter("ratingsWeight", "ratingsWeight", (t) => parseInt(t.value, 10) || 0);
@@ -725,12 +1038,13 @@
       $("sort").focus(); // the button hides itself; keep keyboard focus on something visible
     });
     $("clearFilters").addEventListener("click", () => {
-      Object.assign(view, { service: "", mood: "", genre: "", lang: "", kind: "", minRating: 0, limit: PAGE });
+      Object.assign(view, { service: "", mood: "", genre: "", lang: "", kind: "", years: "", yearFrom: "", yearTo: "", minRating: 0, limit: PAGE });
       renderControls();
       renderList();
       $("sort").focus();
     });
     $("surprise").addEventListener("click", surprise);
+    $("checkMore").addEventListener("click", () => checkScores(false));
     $("more").addEventListener("click", () => {
       view.limit += PAGE;
       renderList();
@@ -748,6 +1062,7 @@
     $("home").addEventListener("click", (e) => {
       e.preventDefault();
       $("search").value = "";
+      if (view.listOnly) setListOnly(false, true);
       runSearch("");
     });
     $("detail-backdrop").addEventListener("click", closeDetail);
@@ -756,8 +1071,26 @@
       else trapFocus(e);
     });
     chrome.storage.onChanged.addListener(async (changes, area) => {
+      if (area === "local" && changes.watchlist && !(changes.settings || changes.profiles || changes.catalogue)) {
+        // saved or removed in another Couchwise tab; our own saves are already on screen
+        const json = stable(changes.watchlist.newValue || {});
+        const mine = ownWrites.indexOf(json);
+        if (mine >= 0) return void ownWrites.splice(0, mine + 1); // our own write, already on screen
+        const next = cleanWatchlist(changes.watchlist.newValue);
+        if (stable(next) === stable(watchlist)) return;
+        watchlist = next;
+        updateListButton();
+        renderList();
+        return;
+      }
       if (area !== "local" || !(changes.settings || changes.profiles || changes.catalogue)) return;
+      const oldOmdbKey = settings.omdbKey;
       await loadState();
+      if (settings.omdbKey !== oldOmdbKey) {
+        // a new OMDb key: checking scores may work again
+        checkStopped = "";
+        warnedLimit = false;
+      }
       renderControls();
       renderList();
       if (changes.settings || changes.catalogue) ensureCatalogue().then(() => {
@@ -766,6 +1099,7 @@
       });
     });
     await ensureCatalogue();
+    await refreshWatchlist();
     renderControls();
     renderList();
     await checkSetup();

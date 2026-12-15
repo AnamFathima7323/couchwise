@@ -522,6 +522,27 @@
     });
   }
 
+  // My list keeps a few TMDB details per saved title (name, year, genres, poster), stamped u with
+  // when they were fetched. The page looks them up again after four months. A lookup can come
+  // from a cache up to 14 days old, so details are dropped once their stamp is 165 days old,
+  // keeping only the key and when it was saved.
+  const WATCHLIST_REFRESH = 120 * C.DAY_MS;
+  const WATCHLIST_MAX_AGE = (180 - 14 - 1) * C.DAY_MS;
+
+  /** Drops My list details past the limit (also when the page is not opened for months). Returns the keys. */
+  async function expireWatchlist(now) {
+    const { watchlist } = await chrome.storage.local.get("watchlist");
+    if (!watchlist || typeof watchlist !== "object") return [];
+    const t = now || Date.now();
+    const old = Object.keys(watchlist).filter((k) => {
+      const w = watchlist[k];
+      return w && typeof w === "object" && Object.keys(w).some((f) => f !== "at" && f !== "u") && !(t - (w.u || 0) < WATCHLIST_MAX_AGE);
+    });
+    for (const k of old) watchlist[k] = { at: watchlist[k].at, u: 0 };
+    if (old.length) await chrome.storage.local.set({ watchlist });
+    return old;
+  }
+
   /** Profiles due a refresh, with their stored history, for the settings page to rebuild. */
   async function staleProfiles(now) {
     const { profiles = {} } = await chrome.storage.local.get("profiles");
@@ -538,5 +559,5 @@
       .map((k) => ({ id: k.slice(8), ...all[k] }));
   }
 
-  root.RLBuilder = { refreshCatalogue, getCatalogue, isFresh, servicesOf, serviceList, serviceHidden, upgradeCatalogue, NETFLIX, DEFAULT_SERVICES, buildProfile, deleteProfile, expireProfiles, staleProfiles, orphanHistories, slug, PROFILE_REFRESH, PROFILE_MAX_AGE };
+  root.RLBuilder = { refreshCatalogue, getCatalogue, isFresh, servicesOf, serviceList, serviceHidden, upgradeCatalogue, NETFLIX, DEFAULT_SERVICES, buildProfile, deleteProfile, expireProfiles, expireWatchlist, staleProfiles, orphanHistories, slug, PROFILE_REFRESH, PROFILE_MAX_AGE, WATCHLIST_REFRESH, WATCHLIST_MAX_AGE };
 })(typeof self !== "undefined" ? self : globalThis);

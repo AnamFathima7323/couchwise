@@ -36,10 +36,11 @@ Couchwise puts everything streaming on your services in one place, with the answ
 WHAT YOU GET
 - Your services only: tick the ones you have and only those are downloaded. Each title says where it streams, and a Service filter narrows the list.
 - IMDb and Rotten Tomatoes scores on every title, plus Metacritic and awards in the details.
-- Filters for mood, genre, language, show or film, and minimum rating, with one click to clear them. Sort by IMDb rating, Rotten Tomatoes, popularity or newest.
+- Filters for mood, genre, language, year, show or film, and minimum rating, with one click to clear them. Pick a decade, the last few years, or any range of years. Sort by IMDb rating, Rotten Tomatoes, popularity or newest.
 - Moods that mean something: a title is "Mind-bending" because it is tagged with a plot twist or a time loop, not just because it is fantasy.
 - Episode ratings: every episode of every season in one grid, with season averages and the best episode, so you know if a show falls off before you commit.
 - Personal picks for each profile: import a Netflix profile's viewing history (the file Netflix lets you download) and Couchwise ranks titles on all your services by how well they fit that profile and says why ("because you watched X and Y"). A slider moves the ranking between your own taste and public ratings.
+- My list: tap the heart on anything you want to watch later, and find it all in one place.
 - Surprise me, for when you cannot decide: one well-rated title you have not seen, picked for your taste and your filters, with a short note on why it is worth watching.
 - Search any film or show, on your services or not, with a "Where to watch" link for every title.
 - More ratings for Korean, other Asian and Indian titles: links to MyDramaList, Naver, Watcha Pedia, MocTale and Letterboxd.

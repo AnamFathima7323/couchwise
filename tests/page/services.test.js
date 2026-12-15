@@ -272,7 +272,8 @@ test("after the page adds a service itself (same date), every sort places the ne
   const p = await page("app.html", { settings: { ...SETTINGS, services: BOTH }, catalogue: F.storedCatalogue() });
   for (const sort of ["popular", "newest", "rating", "popular"]) {
     await p.choose("sort", sort);
-    assert.deepEqual(p.keys(), O.expected({ ...BROWSE, sort }, null, false, BOTH).slice(0, 60), sort);
+    await p.settle(80); // the IMDb sort checks scores for the most popular titles on its own
+    assert.deepEqual(p.keys(), O.expected({ ...BROWSE, sort }, null, O.loadedKeys(p.storage.data), BOTH).slice(0, 60), sort);
   }
   assert.deepEqual(p.errors, []);
 });

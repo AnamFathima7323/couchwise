@@ -22,6 +22,7 @@ async function openApp(hash) {
 async function tidy() {
   await self.RLApi.pruneCache();
   await self.RLBuilder.expireProfiles();
+  await self.RLBuilder.expireWatchlist();
   const { catalogue } = await chrome.storage.local.get("catalogue");
   if (catalogue && Date.now() - catalogue.at > self.RLBuilder.PROFILE_MAX_AGE) await chrome.storage.local.remove("catalogue");
 }

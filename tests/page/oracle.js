@@ -21,9 +21,27 @@ function moodsOf(t) {
 
 /**
  * view: {sort, service, mood, genre, lang, kind, minRating, hideWatched, ratingsWeight}
- * profile: a fixture profile or null. scored: true when every title's scores are loaded.
+ * profile: a fixture profile or null. scored: true when every title's scores are loaded, false
+ * when none are, or a Set of the keys whose scores are loaded (see loadedKeys).
  * services: the services ticked in settings (Netflix if left out).
  */
+/** The Year filter, worked out on its own: "recent:N", "decade:D", or "custom" with yearFrom/yearTo. */
+function yearOk(year, view) {
+  const c = view.years || "";
+  const y = Number(year) || 0;
+  const now = new Date().getFullYear();
+  let lo = null;
+  let hi = null;
+  if (c.startsWith("recent:")) [lo, hi] = [now - Number(c.slice(7)) + 1, now];
+  else if (c.startsWith("decade:")) [lo, hi] = [Number(c.slice(7)), Number(c.slice(7)) + 9];
+  else if (c === "custom" && (view.yearFrom || view.yearTo)) {
+    lo = Number(view.yearFrom) || 0;
+    hi = Number(view.yearTo) || 9999;
+    if (view.yearFrom && view.yearTo && lo > hi) [lo, hi] = [hi, lo];
+  } else return true;
+  return y > 0 && y >= lo && y <= hi;
+}
+
 function expected(view, profile, scored, services) {
   const out = [];
   for (const t of titlesOn(services || [NETFLIX])) {
@@ -32,16 +50,19 @@ function expected(view, profile, scored, services) {
     const languages = languageOf(t) ? [languageOf(t)] : [];
     const item = { genres: t.genres, languages, kind, moods: moodsOf(t) };
     if (view.kind && kind !== view.kind) continue;
+    if (!yearOk(t.year, view)) continue;
     if (view.genre && !t.genres.includes(view.genre)) continue;
     if (view.lang && !languages.includes(view.lang)) continue;
     if (view.mood && !C.moodMatches(view.mood, item)) continue;
-    const imdb = scored && t.imdbID ? t.imdb : null;
-    const rt = scored && t.imdbID ? t.rt : null;
+    const loaded = scored === true || (scored instanceof Set && scored.has(t.key));
+    const imdb = loaded && t.imdbID ? t.imdb : null;
+    const rt = loaded && t.imdbID ? t.rt : null;
     const tmdb = t.votes >= 20 ? t.vote : null;
     const r = imdb != null ? imdb : tmdb;
     if (view.minRating && (r == null || r < view.minRating)) continue;
-    if (scored && view.sort === "rating" && imdb == null) continue;
-    if (scored && view.sort === "rt" && rt == null) continue;
+    // the IMDb and Rotten Tomatoes sorts list only titles whose score is known
+    if (view.sort === "rating" && imdb == null) continue;
+    if (view.sort === "rt" && rt == null) continue;
     const seen = profile ? profile.watched[t.key] || profile.watchedTitles[C.norm(t.name)] || 0 : 0;
     if (view.hideWatched && seen) continue;
     let s = 0;
@@ -57,4 +78,18 @@ function expected(view, profile, scored, services) {
   return out.map((x) => x.key);
 }
 
-module.exports = { expected, languageOf };
+/**
+ * The catalogue keys whose scores the page has loaded, read from its storage: the TMDB-to-IMDb
+ * id answer is cached, and either there is no IMDb id or OMDb's answer for it is cached too.
+ */
+function loadedKeys(data) {
+  const out = new Set();
+  for (const [k, v] of Object.entries(data)) {
+    if (!k.startsWith("c:ids:")) continue;
+    const id = v && v.v;
+    if (!id || data["c:omdb:" + id]) out.add(k.slice(6));
+  }
+  return out;
+}
+
+module.exports = { expected, languageOf, yearOk, loadedKeys };

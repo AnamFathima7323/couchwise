@@ -41,7 +41,7 @@ function title(i) {
     key: type + ":" + id,
     name: i === 7 ? "Café: Ünïcode \"Quotes\"" : "Title " + i,
     original: i === 3 ? "제목 셋" : "Title " + i,
-    year: i % 11 === 0 ? "" : String(1990 + ((i * 7) % 35)),
+    year: i % 11 === 0 ? "" : String(1990 + ((i * 13) % 37)), // 1990 to 2026, decade edges included
     lang: LANGS[(i * 2) % LANGS.length],
     gids,
     genres: C.canonicalGenres(gids.map((g) => GENRES[g])),
@@ -262,6 +262,7 @@ function serve(o) {
         original_title: t.original,
         original_language: t.lang,
         first_air_date: t.year ? t.year + "-01-01" : "",
+        genres: t.gids.map((g) => ({ id: g, name: GENRES[g] })),
         overview: "Overview of " + t.name,
         poster_path: t.poster,
         number_of_seasons: t.type === "tv" ? 2 : undefined,

@@ -38,8 +38,8 @@ test("Re-sort: not offered when the details panel only repeats a score already k
 });
 
 test("Re-sort: a score set by the details panel is offered, and Re-sort then hides it", async () => {
-  const p = await open(ready());
-  assert.equal(p.$("sort").value, "rating");
+  const p = await open(ready({ profiles: F.PROFILES }));
+  assert.equal(p.$("sort").value, "match");
   const last = p.keys()[59];
   await p.click(p.card(last));
   await p.settle(120);
@@ -51,7 +51,7 @@ test("Re-sort: a score set by the details panel is offered, and Re-sort then hid
 });
 
 test("Re-sort: hidden while search results are open, and back once the search is cleared", async () => {
-  const p = await open(ready());
+  const p = await open(ready({ profiles: F.PROFILES }));
   await p.scrollAll();
   assert.equal(p.$("resort").hidden, false);
   p.$("search").value = "Title 1";
@@ -65,7 +65,7 @@ test("Re-sort: hidden while search results are open, and back once the search is
 });
 
 test("Re-sort: scores loaded while searching count once the search is cleared", async () => {
-  const p = await open(ready());
+  const p = await open(ready({ profiles: F.PROFILES }));
   assert.equal(p.$("resort").hidden, true);
   p.$("search").value = "Title";
   await p.submit("search-form");
@@ -88,13 +88,12 @@ test("Re-sort: a profile switch sorts afresh, so the button goes", async () => {
 });
 
 test("Re-sort: kept through Clear filters and Show more, which never move cards", async () => {
-  const p = await open(ready());
+  const p = await open(ready({ profiles: F.PROFILES }));
   await p.choose("kind", "series");
   await p.scrollAll();
   assert.equal(p.$("resort").hidden, false);
   const before = p.keys();
   await p.click(p.$("more"));
-  // titles now known to have no IMDb score leave the IMDb sort; the rest keep their order
   const kept = before.filter((k) => p.keys().includes(k));
   assert.deepEqual(p.keys().slice(0, kept.length), kept, "Show more never reorders");
   assert.equal(p.$("resort").hidden, false, "still offered after Show more");
@@ -104,7 +103,9 @@ test("Re-sort: kept through Clear filters and Show more, which never move cards"
   await p.click(p.$("more"));
   await p.scrollAll();
   await p.click(p.$("resort"));
-  const want = O.expected({ ...ALL, sort: "rating" }, null, true);
+  const on = [...p.$("profiles").querySelectorAll("button")].find((b) => b.classList.contains("on")).textContent;
+  const prof = Object.values(F.PROFILES).find((x) => x.name === on);
+  const want = O.expected({ ...ALL, sort: "match" }, prof, true);
   assert.deepEqual(p.keys(), want.slice(0, p.keys().length), "every score loaded is used");
   assert.equal(p.$("resort").hidden, true);
   assert.deepEqual(p.errors, []);

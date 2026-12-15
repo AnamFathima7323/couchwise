@@ -10,8 +10,9 @@ Everything lives in your browser's extension storage (`chrome.storage.local`) on
 - the viewing-history files you choose to import, and the taste profiles built from them
 - the streaming services you tick, cached scores and details, and the list of titles on those services in your country
 - your sort, profile and slider choices
+- My list: the titles you save with the heart, with their name, year, genres and poster so the list still shows them after they leave your services
 
-Nothing is synced to other devices. "Delete all Couchwise data" on the settings page removes all of it, and so does removing the extension. Data from TMDB is kept for at most six months.
+Nothing is synced to other devices. "Delete all Couchwise data" on the settings page removes all of it, and so does removing the extension. Data from TMDB is kept for at most six months: My list refreshes a saved title's details before then, and keeps only the title's ID if it cannot.
 
 ## What leaves your browser
 

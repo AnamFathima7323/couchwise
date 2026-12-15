@@ -49,7 +49,8 @@ test("first install opens the settings; tidy-up expires old data", async () => {
     initial: {
       profiles: { a: { id: "a", name: "A", builtAt: now - 200 * 86400000 }, b: { id: "b", name: "B", builtAt: now } },
       catalogue: { region: "US", at: now - 200 * 86400000, items: [] },
-      "c:old": { v: 1, exp: now - 1 }
+      "c:old": { v: 1, exp: now - 1 },
+      watchlist: { "movie:1": { t: "Old", y: "2001", i: "/a.jpg", at: 5, u: now - 170 * 86400000 }, "movie:2": { t: "New", at: 6, u: now - 10 * 86400000 }, "movie:3": { at: 7, u: 0 } }
     }
   });
   w.listeners.installed({ reason: "install" });
@@ -57,6 +58,8 @@ test("first install opens the settings; tidy-up expires old data", async () => {
   assert.deepEqual(w.log, ["options"]);
   assert.deepEqual(Object.keys(w.storage.data.profiles), ["b"]);
   assert.ok(!("catalogue" in w.storage.data));
+  // My list keeps its TMDB details under six months even when Couchwise is not opened
+  assert.deepEqual(JSON.parse(JSON.stringify(w.storage.data.watchlist)), { "movie:1": { at: 5, u: 0 }, "movie:2": { t: "New", at: 6, u: now - 10 * 86400000 }, "movie:3": { at: 7, u: 0 } });
   w.listeners.installed({ reason: "update" });
   await w.settle();
   assert.deepEqual(w.log, ["options"], "an update does not open anything");

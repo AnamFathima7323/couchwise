@@ -604,6 +604,45 @@
   // ---------- small helpers ----------
 
   const isImdbId = (s) => /^tt\d{5,10}$/.test(String(s || ""));
+
+  /**
+   * Whether an OMDb year ("2008", "2017-2020", "2019-") fits the year a title is listed with.
+   * Here that is TMDB's year: a film's release or a show's first episode, never a later
+   * season's. So the year OMDb starts with must be within a year of it, for films and shows
+   * alike: a show still running since 2018 is not a new show of the same name from 2026.
+   * An unknown year on either side fits, since there is nothing to compare.
+   */
+  function yearFits(omdbYear, year) {
+    const y = parseInt(year, 10);
+    const m = String(omdbYear || "").match(/\d{4}/);
+    if (!y || !m) return true;
+    return Math.abs(+m[0] - y) <= 1;
+  }
+
+  /**
+   * The years a Year filter choice lets through, as [from, to] (inclusive), or null for any year.
+   * choice: "" (any), "recent:N" (the last N years, this one included), "decade:1990", or
+   * "custom" with from and to (either may be empty for an open end; swapped if reversed).
+   */
+  function yearBounds(choice, from, to, thisYear) {
+    const c = String(choice || "");
+    let m;
+    if ((m = c.match(/^recent:(\d+)$/))) return [thisYear - Math.max(1, +m[1]) + 1, thisYear];
+    if ((m = c.match(/^decade:(\d{4})$/))) return [+m[1], +m[1] + 9];
+    if (c !== "custom") return null;
+    let lo = parseInt(from, 10) || 0;
+    let hi = parseInt(to, 10) || 0;
+    if (!lo && !hi) return null;
+    if (lo && hi && lo > hi) [lo, hi] = [hi, lo];
+    return [lo || -Infinity, hi || Infinity];
+  }
+
+  /** Whether a title's year falls in yearBounds' range; a title with no year only passes "any year". */
+  function yearIn(year, bounds) {
+    if (!bounds) return true;
+    const y = parseInt(year, 10);
+    return !!y && y >= bounds[0] && y <= bounds[1];
+  }
   const num = (s) => {
     const n = parseFloat(String(s == null ? "" : s).replace(/,/g, ""));
     return Number.isFinite(n) ? n : null;
@@ -639,6 +678,9 @@
     languageCode,
     ratingLinks,
     isImdbId,
+    yearFits,
+    yearBounds,
+    yearIn,
     num,
     fmtVotes
   };
